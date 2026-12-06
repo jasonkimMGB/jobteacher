@@ -88,7 +88,7 @@ function applyTheme(theme) {
 
   const toggleBtn = document.getElementById("theme-toggle-btn");
   if (toggleBtn) {
-    toggleBtn.textContent = theme === "dark" ? "정상" : "다크";
+    toggleBtn.textContent = theme === "dark" ? "정상(라이트) 모드" : "다크 모드";
   }
 
   if (document.getElementById("wrongRateChart") && selectedDashboardDate) {
@@ -210,17 +210,47 @@ async function isAuthenticated() {
   return savedHash === EXPECTED_PASSWORD_HASH;
 }
 
+// 헤더 우측 액션(대시보드/단원 바로 이동 셀렉트 박스 + 로그아웃 버튼) 갱신
 function updateHeaderActions(loggedIn) {
   isLoggedInState = loggedIn;
   const headerActions = document.getElementById("header-actions");
+  if (!headerActions) return;
+
   if (!loggedIn) {
     headerActions.innerHTML = "";
     return;
   }
+
+  const currentSelectValue = mode === "test" && activeUnitId ? activeUnitId : "home";
+
   headerActions.innerHTML = `
-    <button class="btn btn-light btn-sm" onclick="showHome()">대시보드 · 단원 선택</button>
+    <div class="d-flex align-items-center gap-1">
+      <select
+        id="header-unit-select"
+        class="form-select form-select-sm header-select"
+        style="width: auto; max-width: 220px;"
+        onchange="onChangeHeaderNav(this.value)">
+        <option value="home" ${currentSelectValue === "home" ? "selected" : ""}>
+          대시보드 (전체 단원)
+        </option>
+        ${units.map((unit, idx) => `
+          <option value="${unit.id}" ${currentSelectValue === unit.id ? "selected" : ""}>
+            ${idx + 1}단원. ${unit.title}
+          </option>
+        `).join("")}
+      </select>
+    </div>
     <button class="btn btn-outline-light btn-sm" onclick="logout()">로그아웃</button>
   `;
+}
+
+// 헤더 단원 선택 셀렉트 박스 변경 시 즉시 이동
+function onChangeHeaderNav(value) {
+  if (!value || value === "home") {
+    showHome();
+    return;
+  }
+  startUnit(value);
 }
 
 function logout() {
@@ -357,7 +387,6 @@ function getWrongQuestionsForDate(dateStr) {
 
 // 외부 JSON 파일을 가져옵니다.
 async function loadQuizData() {
-  updateHeaderActions(true);
   try {
     const response = await fetch("./quiz-data.json");
 
@@ -378,6 +407,7 @@ async function loadQuizData() {
 
     showHome();
   } catch (error) {
+    updateHeaderActions(true);
     document.getElementById("app").innerHTML = `
       <div class="alert alert-danger">
         퀴즈 데이터를 불러오지 못했습니다.
@@ -395,7 +425,11 @@ async function loadQuizData() {
 // 대시보드 및 단원 선택 화면
 function showHome() {
   clearAutoNextTimers();
+  activeUnitId = null;
+  activeReviewDate = null;
+  mode = "test";
   updateHeaderActions(true);
+
   const dates = getAvailableDates();
   const todayStr = getTodayDateString();
 
@@ -641,6 +675,7 @@ function startUnit(unitId) {
   sessionCorrect = 0;
   sessionWrong = 0;
   sessionWrongNumbers = [];
+  updateHeaderActions(true);
   renderQuestion();
 }
 
@@ -662,7 +697,31 @@ function startReviewByDate(dateStr) {
   sessionCorrect = 0;
   sessionWrong = 0;
   sessionWrongNumbers = [];
+  updateHeaderActions(true);
   renderQuestion();
+}
+
+// 현재 문제에 대해 '직업훈련교사 평가시험' 키워드를 포함해 구글 AI 검색으로 추가 정보 조회
+function searchWithGoogleAI() {
+  const q = currentQuestions[currentIndex];
+  if (!q) return;
+
+  if (autoNextTimeoutId !== null) {
+    clearAutoNextTimers();
+    const countdownEl = document.getElementById("auto-next-countdown");
+    if (countdownEl) {
+      countdownEl.textContent = "추가 정보 검색으로 인해 자동 전환이 일시 정지되었습니다.";
+    }
+  }
+
+  const choicesText = (q.choices || [])
+    .map((choice, idx) => `${idx + 1}) ${choice}`)
+    .join(" ");
+
+  const query = `직업훈련교사 평가시험 [${q.unitTitle}] ${q.question} (보기: ${choicesText}) 핵심 개념 및 해설`;
+  const googleAiSearchUrl = `https://www.google.com/search?udm=50&q=${encodeURIComponent(query)}`;
+
+  window.open(googleAiSearchUrl, "_blank", "noopener,noreferrer");
 }
 
 function renderQuestion() {
@@ -711,12 +770,22 @@ function renderQuestion() {
 
       <div id="feedback" class="mt-4"></div>
 
-      <div class="d-flex justify-content-between align-items-center gap-2 mt-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4">
         <div id="auto-next-countdown" class="small text-primary fw-semibold"></div>
-        <button id="next-button" class="btn btn-primary ms-auto"
-          onclick="nextQuestion()" disabled>
-          ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
-        </button>
+        <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+          <button
+            type="button"
+            id="google-ai-search-btn"
+            class="btn btn-outline-info"
+            onclick="searchWithGoogleAI()"
+            title="직업훈련교사 평가시험 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
+            구글 AI 검색
+          </button>
+          <button id="next-button" class="btn btn-primary"
+            onclick="nextQuestion()" disabled>
+            ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
+          </button>
+        </div>
       </div>
     </div>
   `;
