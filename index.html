@@ -143,16 +143,14 @@
       </div>
       <div class="d-flex flex-wrap align-items-center gap-2">
         <button id="theme-toggle-btn" class="btn btn-outline-light btn-sm" onclick="toggleTheme()">
-          다크 모드
         </button>
         <div class="d-flex align-items-center gap-1">
-          <label for="auto-next-select" class="small mb-0 text-white-50 text-nowrap">정답 자동 전환</label>
           <select
             id="auto-next-select"
             class="form-select form-select-sm header-select"
             style="width: auto;"
             onchange="onChangeAutoNextDelay(this.value)">
-            <option value="0">끄기</option>
+            <option value="0">전환OFF</option>
             <option value="1">1초</option>
             <option value="2">2초</option>
             <option value="3">3초</option>
