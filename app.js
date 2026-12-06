@@ -88,7 +88,7 @@ function applyTheme(theme) {
 
   const toggleBtn = document.getElementById("theme-toggle-btn");
   if (toggleBtn) {
-    toggleBtn.textContent = theme === "dark" ? "정상(라이트) 모드" : "다크 모드";
+    toggleBtn.textContent = theme === "dark" ? "정상" : "다크";
   }
 
   if (document.getElementById("wrongRateChart") && selectedDashboardDate) {
