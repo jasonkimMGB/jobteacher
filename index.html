@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-bs-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,32 +8,75 @@
   <link
     href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
     rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
   <style>
+    :root,
+    [data-bs-theme="light"] {
+      --app-bg: #f5f7fb;
+      --app-text: #20283a;
+      --header-bg: linear-gradient(135deg, #223b75, #4b70c9);
+      --card-bg: #ffffff;
+      --card-shadow: 0 6px 24px rgba(31, 48, 88, .08);
+      --card-hover-shadow: 0 10px 28px rgba(31, 48, 88, .14);
+      --sub-surface: #f8f9fa;
+      --muted-color: #75809a;
+      --explanation-bg: #f0f3ff;
+      --explanation-border: #526fd1;
+      --correct-bg: #e9f7ef;
+      --correct-color: #146c43;
+      --incorrect-bg: #fff0f1;
+      --incorrect-color: #b02a37;
+    }
+
+    [data-bs-theme="dark"] {
+      --app-bg: #121620;
+      --app-text: #e6eaf2;
+      --header-bg: linear-gradient(135deg, #162447, #2b4480);
+      --card-bg: #1c2230;
+      --card-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+      --card-hover-shadow: 0 10px 28px rgba(0, 0, 0, .5);
+      --sub-surface: #252d3f;
+      --muted-color: #9aa4bc;
+      --explanation-bg: #222b42;
+      --explanation-border: #6f8ce8;
+      --correct-bg: #143626;
+      --correct-color: #75e0a7;
+      --incorrect-bg: #3b1920;
+      --incorrect-color: #f58c96;
+    }
+
     body {
-      background: #f5f7fb;
-      color: #20283a;
+      background: var(--app-bg);
+      color: var(--app-text);
+      transition: background-color .2s ease, color .2s ease;
     }
 
     .app-header {
-      background: linear-gradient(135deg, #223b75, #4b70c9);
+      background: var(--header-bg);
       color: white;
     }
 
     .card {
+      background-color: var(--card-bg);
       border: 0;
       border-radius: 1rem;
-      box-shadow: 0 6px 24px rgba(31, 48, 88, .08);
+      box-shadow: var(--card-shadow);
+      transition: background-color .2s ease, box-shadow .2s ease;
+    }
+
+    .sub-surface {
+      background-color: var(--sub-surface);
     }
 
     .unit-card {
       cursor: pointer;
-      transition: transform .15s ease, box-shadow .15s ease;
+      transition: transform .15s ease, box-shadow .15s ease, background-color .2s ease;
     }
 
     .unit-card:hover {
       transform: translateY(-3px);
-      box-shadow: 0 10px 28px rgba(31, 48, 88, .14);
+      box-shadow: var(--card-hover-shadow);
     }
 
     .choice-btn {
@@ -45,60 +88,266 @@
 
     .choice-btn.correct {
       border-color: #198754;
-      background: #e9f7ef;
-      color: #146c43;
+      background: var(--correct-bg);
+      color: var(--correct-color);
     }
 
     .choice-btn.incorrect {
       border-color: #dc3545;
-      background: #fff0f1;
-      color: #b02a37;
+      background: var(--incorrect-bg);
+      color: var(--incorrect-color);
     }
 
     .explanation {
-      border-left: 4px solid #526fd1;
-      background: #f0f3ff;
+      border-left: 4px solid var(--explanation-border);
+      background: var(--explanation-bg);
       border-radius: .5rem;
     }
 
     .muted-label {
-      color: #75809a;
+      color: var(--muted-color);
       font-size: .9rem;
+    }
+
+    .chart-wrapper {
+      position: relative;
+      height: 290px;
+      width: 100%;
     }
   </style>
 </head>
 
 <body>
   <header class="app-header py-4 mb-4">
-    <div class="container d-flex justify-content-between align-items-center gap-3">
+    <div class="container d-flex flex-wrap justify-content-between align-items-center gap-3">
       <div>
         <h1 class="h3 mb-1">직업훈련교사 학습 퀴즈</h1>
-        <p class="mb-0 opacity-75">단원별 테스트 · 오답 노트 · 다시 복습하기</p>
+        <p class="mb-0 opacity-75">단원별 테스트 · 일자별 오답 노트 · 대시보드 분석</p>
       </div>
-      <button class="btn btn-light" onclick="showHome()">단원 선택</button>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <button id="theme-toggle-btn" class="btn btn-outline-light btn-sm" onclick="toggleTheme()">
+          다크 모드
+        </button>
+        <div id="header-actions" class="d-flex gap-2"></div>
+      </div>
     </div>
   </header>
 
   <main class="container pb-5">
     <div id="app">
-      <div class="text-center py-5">퀴즈 데이터를 불러오는 중입니다...</div>
+      <div class="text-center py-5">앱을 초기화하는 중입니다...</div>
     </div>
   </main>
 
   <script>
-    const STORAGE_KEY = "vocationalQuizWrongNotes";
+    const STORAGE_KEY = "vocationalQuizWrongNotesByDate";
+    const AUTH_SESSION_KEY = "vocationalQuizAuthHash";
+    const THEME_STORAGE_KEY = "vocationalQuizTheme";
+    // 과정명 + 지정 일자 결합 문자열의 SHA-256 해시값 (원문 비노출)
+    const EXPECTED_PASSWORD_HASH = "485b9a6f07f342502f2b7417e5a0441e82510787725c1d7e2b98a88585b2c4e3";
 
     let units = [];
     let questions = [];
     let currentQuestions = [];
     let currentIndex = 0;
     let selectedChoice = null;
-    let mode = "test";
+    let mode = "test"; // "test" | "review"
+    let activeUnitId = null;
+    let activeReviewDate = null;
     let sessionCorrect = 0;
     let sessionWrong = 0;
+    let sessionWrongNumbers = [];
+    let selectedDashboardDate = "";
+    let wrongRateChart = null;
+    let isLoggedInState = false;
+
+    // 테마(정상/다크모드) 초기화 및 전환
+    function getSavedTheme() {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === "dark" ? "dark" : "light";
+    }
+
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-bs-theme", theme);
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+
+      const toggleBtn = document.getElementById("theme-toggle-btn");
+      if (toggleBtn) {
+        toggleBtn.textContent = theme === "dark" ? "정상(라이트) 모드" : "다크 모드";
+      }
+
+      if (document.getElementById("wrongRateChart") && selectedDashboardDate) {
+        renderDashboardChart(selectedDashboardDate);
+      }
+    }
+
+    function toggleTheme() {
+      const current = document.documentElement.getAttribute("data-bs-theme") || "light";
+      const next = current === "dark" ? "light" : "dark";
+      applyTheme(next);
+    }
+
+    // 날짜 유틸리티 (로컬 시간 기준)
+    function getTodayDateString() {
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const dd = String(now.getDate()).padStart(2, "0");
+      return `${yyyy}-${mm}-${dd}`;
+    }
+
+    // Web Crypto API를 이용한 SHA-256 해시 생성
+    async function sha256(text) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(text);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    async function isAuthenticated() {
+      const savedHash = sessionStorage.getItem(AUTH_SESSION_KEY);
+      if (!savedHash) return false;
+      return savedHash === EXPECTED_PASSWORD_HASH;
+    }
+
+    function updateHeaderActions(loggedIn) {
+      isLoggedInState = loggedIn;
+      const headerActions = document.getElementById("header-actions");
+      if (!loggedIn) {
+        headerActions.innerHTML = "";
+        return;
+      }
+      headerActions.innerHTML = `
+        <button class="btn btn-light btn-sm" onclick="showHome()">대시보드 · 단원 선택</button>
+        <button class="btn btn-outline-light btn-sm" onclick="logout()">로그아웃</button>
+      `;
+    }
+
+    function logout() {
+      sessionStorage.removeItem(AUTH_SESSION_KEY);
+      renderLogin();
+    }
+
+    // 로그인 화면 렌더링
+    function renderLogin() {
+      updateHeaderActions(false);
+      document.getElementById("app").innerHTML = `
+        <div class="row justify-content-center mt-4">
+          <div class="col-md-6 col-lg-5">
+            <div class="card p-4 p-md-5">
+              <div class="muted-label mb-1">학습자 인증</div>
+              <h2 class="h4 fw-bold mb-3">로그인</h2>
+              <p class="text-secondary small mb-4">
+                과정명과 지정된 일자(4자리)를 결합한 접속 암호를 입력해 주세요.
+              </p>
+
+              <form id="login-form" onsubmit="handleLogin(event)">
+                <div class="mb-3">
+                  <label for="password-input" class="form-label fw-semibold">접속 암호</label>
+                  <input
+                    type="password"
+                    id="password-input"
+                    class="form-control form-control-lg"
+                    placeholder="암호를 입력하세요"
+                    autocomplete="current-password"
+                    required>
+                </div>
+                <div id="login-error" class="text-danger small mb-3" style="display:none;"></div>
+                <button type="submit" class="btn btn-primary w-100 btn-lg">
+                  로그인
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function handleLogin(event) {
+      event.preventDefault();
+      const inputEl = document.getElementById("password-input");
+      const errorEl = document.getElementById("login-error");
+      const entered = inputEl.value.trim();
+
+      const enteredHash = await sha256(entered);
+
+      if (enteredHash === EXPECTED_PASSWORD_HASH) {
+        sessionStorage.setItem(AUTH_SESSION_KEY, enteredHash);
+        errorEl.style.display = "none";
+        await loadQuizData();
+      } else {
+        errorEl.textContent = "암호가 일치하지 않습니다. 입력 내용을 다시 확인해 주세요.";
+        errorEl.style.display = "block";
+        inputEl.value = "";
+        inputEl.focus();
+      }
+    }
+
+    // 브라우저 애플리케이션 데이터(localStorage) 관리
+    function getWrongNotesStore() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+          ? parsed
+          : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function setWrongNotesStore(store) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    }
+
+    // 하루에 한 번 기록하며, 이미 해당 일자에 기록이 존재하면 덮어쓰지 않음
+    function recordDailyWrongNotes(dateStr, unitId, wrongNumbers) {
+      const store = getWrongNotesStore();
+      if (!store[dateStr]) {
+        store[dateStr] = {};
+      }
+
+      if (Object.prototype.hasOwnProperty.call(store[dateStr], unitId)) {
+        return false;
+      }
+
+      const uniqueSortedNumbers = [...new Set(wrongNumbers)].sort((a, b) => a - b);
+      store[dateStr][unitId] = uniqueSortedNumbers;
+      setWrongNotesStore(store);
+      return true;
+    }
+
+    function getAvailableDates() {
+      const store = getWrongNotesStore();
+      return Object.keys(store).sort((a, b) => b.localeCompare(a));
+    }
+
+    function getWrongQuestionsForDate(dateStr) {
+      const store = getWrongNotesStore();
+      const dayRecord = store[dateStr];
+      if (!dayRecord) return [];
+
+      const result = [];
+      units.forEach(unit => {
+        const wrongNums = dayRecord[unit.id] || [];
+        if (wrongNums.length > 0) {
+          const matched = (unit.questions || [])
+            .filter(q => wrongNums.includes(q.number))
+            .map(q => ({
+              ...q,
+              unitId: unit.id,
+              unitTitle: unit.title
+            }));
+          result.push(...matched);
+        }
+      });
+      return result;
+    }
 
     // 외부 JSON 파일을 가져옵니다.
     async function loadQuizData() {
+      updateHeaderActions(true);
       try {
         const response = await fetch("./quiz-data.json");
 
@@ -109,7 +358,6 @@
         const data = await response.json();
         units = data.units || [];
 
-        // 단원 정보와 문항을 합쳐 화면에서 사용하기 쉬운 배열로 변환
         questions = units.flatMap(unit =>
           (unit.questions || []).map(question => ({
             ...question,
@@ -134,42 +382,95 @@
       }
     }
 
-    function getWrongIds() {
-      try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-      } catch {
-        return [];
-      }
-    }
-
-    function saveWrongIds(ids) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify([...new Set(ids)]));
-    }
-
+    // 대시보드 및 단원 선택 화면
     function showHome() {
-      const wrongIds = getWrongIds();
-      const app = document.getElementById("app");
+      updateHeaderActions(true);
+      const dates = getAvailableDates();
+      const todayStr = getTodayDateString();
 
+      if (!selectedDashboardDate || !dates.includes(selectedDashboardDate)) {
+        selectedDashboardDate = dates.length > 0 ? dates[0] : todayStr;
+      }
+
+      const wrongQuestionsForSelected = getWrongQuestionsForDate(selectedDashboardDate);
+      const store = getWrongNotesStore();
+      const dayData = store[selectedDashboardDate] || {};
+      const recordedUnitsCount = Object.keys(dayData).length;
+
+      const app = document.getElementById("app");
       app.innerHTML = `
-        <div class="row g-4 mb-4">
-          <div class="col-md-6">
-            <div class="card p-4 h-100">
-              <div class="muted-label">저장된 오답</div>
-              <div class="display-6 fw-bold">${wrongIds.length}문항</div>
-              <button class="btn btn-danger mt-3"
-                onclick="startReview()"
-                ${wrongIds.length === 0 ? "disabled" : ""}>
-                오답 노트 복습하기
+        <div class="card p-4 mb-4">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div>
+              <div class="muted-label">오답 노트 대시보드</div>
+              <h2 class="h5 fw-bold mb-0">일별 · 단원별 오답률 현황</h2>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <label for="dashboard-date-select" class="form-label mb-0 small fw-semibold text-secondary">
+                조회 일자:
+              </label>
+              <select
+                id="dashboard-date-select"
+                class="form-select form-select-sm"
+                style="width: auto; min-width: 150px;"
+                onchange="onChangeDashboardDate(this.value)">
+                ${dates.length > 0
+                  ? dates.map(d => `
+                      <option value="${d}" ${d === selectedDashboardDate ? "selected" : ""}>
+                        ${d}${d === todayStr ? " (오늘)" : ""}
+                      </option>
+                    `).join("")
+                  : `<option value="${todayStr}">${todayStr} (기록 없음)</option>`
+                }
+              </select>
+
+              <button
+                class="btn btn-danger btn-sm"
+                onclick="startReviewByDate('${selectedDashboardDate}')"
+                ${wrongQuestionsForSelected.length === 0 ? "disabled" : ""}>
+                선택 일자 오답 다시 풀기 (${wrongQuestionsForSelected.length}문항)
               </button>
             </div>
           </div>
-          <div class="col-md-6">
-            <div class="card p-4 h-100">
-              <div class="muted-label">학습 안내</div>
-              <p class="mb-0">
-                단원을 선택해 테스트를 시작하세요. 보기를 선택하면 정답 여부와 해설이 표시됩니다.
-                틀린 문항은 오답 노트에 자동 저장됩니다.
-              </p>
+
+          <div class="row g-3 align-items-center">
+            <div class="col-lg-8">
+              <div class="chart-wrapper">
+                <canvas id="wrongRateChart"></canvas>
+              </div>
+            </div>
+            <div class="col-lg-4">
+              <div class="sub-surface rounded-4 p-3">
+                <div class="muted-label mb-2">${selectedDashboardDate} 기록 요약</div>
+                <ul class="list-group list-group-flush bg-transparent small">
+                  ${units.map(unit => {
+                    const total = (unit.questions || []).length;
+                    const hasRecord = Object.prototype.hasOwnProperty.call(dayData, unit.id);
+                    const wrongList = dayData[unit.id] || [];
+                    const rate = total > 0 ? ((wrongList.length / total) * 100).toFixed(1) : "0.0";
+                    return `
+                      <li class="list-group-item bg-transparent px-0 py-2 d-flex justify-content-between align-items-start">
+                        <div>
+                          <div class="fw-semibold">${unit.title}</div>
+                          <div class="text-secondary" style="font-size: 0.8rem;">
+                            ${hasRecord
+                              ? (wrongList.length > 0 ? `틀린 번호: ${wrongList.join(", ")}번` : "오답 없음 (만점)")
+                              : "미응시 (기록 없음)"}
+                          </div>
+                        </div>
+                        <span class="badge ${hasRecord ? (wrongList.length > 0 ? "bg-danger-subtle text-danger" : "bg-success-subtle text-success") : "bg-secondary-subtle text-secondary"}">
+                          ${hasRecord ? `${wrongList.length}/${total} (${rate}%)` : "-"}
+                        </span>
+                      </li>
+                    `;
+                  }).join("")}
+                </ul>
+                <div class="text-secondary mt-2" style="font-size: 0.78rem;">
+                  * 일자별 단원 오답 기록은 하루 1회 최초 완료 시 저장되며 덮어쓰지 않습니다.
+                  ${recordedUnitsCount === 0 ? "<br>* 현재 선택한 날짜에 저장된 기록이 없습니다." : ""}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -178,11 +479,18 @@
         <div class="row g-3">
           ${units.map(unit => {
             const count = (unit.questions || []).length;
+            const todayStore = store[todayStr] || {};
+            const isRecordedToday = Object.prototype.hasOwnProperty.call(todayStore, unit.id);
             return `
               <div class="col-md-6 col-lg-4">
                 <div class="card unit-card p-4 h-100"
                   onclick="startUnit('${unit.id}')">
-                  <div class="muted-label">${unit.id}</div>
+                  <div class="d-flex justify-content-between align-items-center">
+                    <span class="muted-label">${unit.id}</span>
+                    ${isRecordedToday
+                      ? `<span class="badge bg-primary-subtle text-primary">오늘 오답기록 완료</span>`
+                      : `<span class="badge bg-secondary-subtle text-secondary">오늘 미기록</span>`}
+                  </div>
                   <h3 class="h5 mt-2 mb-3">${unit.title}</h3>
                   <div class="d-flex justify-content-between align-items-center mt-auto">
                     <span class="text-secondary">${count}문항</span>
@@ -194,32 +502,153 @@
           }).join("")}
         </div>
       `;
+
+      renderDashboardChart(selectedDashboardDate);
     }
 
+    function onChangeDashboardDate(newDate) {
+      selectedDashboardDate = newDate;
+      showHome();
+    }
+
+    function renderDashboardChart(dateStr) {
+      const canvas = document.getElementById("wrongRateChart");
+      if (!canvas) return;
+
+      if (wrongRateChart) {
+        wrongRateChart.destroy();
+        wrongRateChart = null;
+      }
+
+      const isDark = (document.documentElement.getAttribute("data-bs-theme") || "light") === "dark";
+      const textColor = isDark ? "#cbd3e6" : "#495057";
+      const gridColor = isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.08)";
+
+      const store = getWrongNotesStore();
+      const dayData = store[dateStr] || {};
+
+      const labels = units.map(u => {
+        const shortTitle = u.title.length > 10 ? u.title.slice(0, 10) + "…" : u.title;
+        return shortTitle;
+      });
+
+      const wrongRates = units.map(u => {
+        const total = (u.questions || []).length;
+        const wrongCount = (dayData[u.id] || []).length;
+        return total > 0 ? Number(((wrongCount / total) * 100).toFixed(1)) : 0;
+      });
+
+      const wrongCounts = units.map(u => (dayData[u.id] || []).length);
+      const totalCounts = units.map(u => (u.questions || []).length);
+
+      wrongRateChart = new Chart(canvas, {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "오답률 (%)",
+              data: wrongRates,
+              backgroundColor: isDark ? "rgba(240, 84, 100, 0.82)" : "rgba(220, 53, 69, 0.78)",
+              borderColor: isDark ? "rgba(240, 84, 100, 1)" : "rgba(220, 53, 69, 1)",
+              borderWidth: 1,
+              borderRadius: 6,
+              maxBarThickness: 44
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              display: true,
+              position: "top",
+              labels: {
+                color: textColor
+              }
+            },
+            tooltip: {
+              callbacks: {
+                title: (items) => {
+                  const idx = items[0].dataIndex;
+                  return units[idx].title;
+                },
+                label: (ctx) => {
+                  const idx = ctx.dataIndex;
+                  const wCount = wrongCounts[idx];
+                  const tCount = totalCounts[idx];
+                  const rate = wrongRates[idx];
+                  const hasRecord = Object.prototype.hasOwnProperty.call(dayData, units[idx].id);
+                  if (!hasRecord) {
+                    return " 해당 일자 기록 없음";
+                  }
+                  return ` 오답률: ${rate}% (틀린 문항: ${wCount} / 전체 ${tCount}문항)`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: {
+                color: textColor
+              },
+              grid: {
+                color: gridColor
+              }
+            },
+            y: {
+              beginAtZero: true,
+              max: 100,
+              ticks: {
+                color: textColor,
+                callback: (value) => `${value}%`
+              },
+              grid: {
+                color: gridColor
+              },
+              title: {
+                display: true,
+                text: "단원 전체 문항 대비 오답률 (%)",
+                color: textColor
+              }
+            }
+          }
+        }
+      });
+    }
+
+    // 단원별 테스트 시작
     function startUnit(unitId) {
       currentQuestions = questions.filter(q => q.unitId === unitId);
       currentIndex = 0;
       selectedChoice = null;
       mode = "test";
+      activeUnitId = unitId;
+      activeReviewDate = null;
       sessionCorrect = 0;
       sessionWrong = 0;
+      sessionWrongNumbers = [];
       renderQuestion();
     }
 
-    function startReview() {
-      const wrongIds = getWrongIds();
-      currentQuestions = questions.filter(q => wrongIds.includes(q.id));
-
-      if (currentQuestions.length === 0) {
+    // 선택한 날짜의 오답 노트 다시 풀기 시작
+    function startReviewByDate(dateStr) {
+      const targetQuestions = getWrongQuestionsForDate(dateStr);
+      if (targetQuestions.length === 0) {
         showHome();
         return;
       }
 
+      currentQuestions = targetQuestions;
       currentIndex = 0;
       selectedChoice = null;
       mode = "review";
+      activeUnitId = null;
+      activeReviewDate = dateStr;
       sessionCorrect = 0;
       sessionWrong = 0;
+      sessionWrongNumbers = [];
       renderQuestion();
     }
 
@@ -232,7 +661,9 @@
       selectedChoice = null;
       const q = currentQuestions[currentIndex];
       const progress = Math.round((currentIndex / currentQuestions.length) * 100);
-      const modeLabel = mode === "review" ? "오답 노트 복습" : "단원 테스트";
+      const modeLabel = mode === "review"
+        ? `오답 노트 복습 (${activeReviewDate})`
+        : "단원 테스트";
 
       document.getElementById("app").innerHTML = `
         <div class="d-flex justify-content-between align-items-center mb-3">
@@ -293,10 +724,9 @@
 
       if (isCorrect) {
         sessionCorrect++;
-        saveWrongIds(getWrongIds().filter(id => id !== q.id));
       } else {
         sessionWrong++;
-        saveWrongIds([...getWrongIds(), q.id]);
+        sessionWrongNumbers.push(q.number);
       }
 
       document.getElementById("feedback").innerHTML = `
@@ -320,55 +750,77 @@
     }
 
     function renderResult() {
-      const wrongCount = getWrongIds().length;
+      const todayStr = getTodayDateString();
+      let saveStatusMessage = "";
+
+      if (mode === "test" && activeUnitId) {
+        const saved = recordDailyWrongNotes(todayStr, activeUnitId, sessionWrongNumbers);
+        selectedDashboardDate = todayStr;
+        if (saved) {
+          saveStatusMessage = `${todayStr} 기준 오답 기록(단원 및 틀린 문제 번호)이 저장되었습니다.`;
+        } else {
+          saveStatusMessage = `${todayStr}에 이미 해당 단원의 오답 기록이 존재하여 기존 기록을 유지했습니다(덮어쓰기 방지).`;
+        }
+      } else if (mode === "review") {
+        saveStatusMessage = `${activeReviewDate} 일자의 오답 복습을 완료했습니다. (기존 일자별 기록은 보존됩니다.)`;
+      }
 
       document.getElementById("app").innerHTML = `
         <div class="card p-4 p-md-5 text-center">
-          <div class="muted-label">${mode === "review" ? "오답 노트" : "단원 테스트"}</div>
+          <div class="muted-label">${mode === "review" ? `오답 노트 (${activeReviewDate})` : "단원 테스트"}</div>
           <h2 class="display-6 fw-bold mt-2">
             ${mode === "review" ? "복습 완료!" : "테스트 완료!"}
           </h2>
 
-          <p class="text-secondary">
-            ${mode === "review"
-              ? "정답을 맞힌 문항은 오답 노트에서 자동으로 제거됩니다."
-              : "틀린 문항은 오답 노트에 저장되었습니다."}
-          </p>
+          <p class="text-secondary mb-3">${saveStatusMessage}</p>
 
           <div class="row g-3 justify-content-center my-3">
             <div class="col-6 col-md-3">
-              <div class="bg-light rounded-3 p-3">
+              <div class="sub-surface rounded-3 p-3">
                 <div class="muted-label">정답</div>
                 <div class="h3 mb-0 text-success">${sessionCorrect}</div>
               </div>
             </div>
             <div class="col-6 col-md-3">
-              <div class="bg-light rounded-3 p-3">
+              <div class="sub-surface rounded-3 p-3">
                 <div class="muted-label">오답</div>
                 <div class="h3 mb-0 text-danger">${sessionWrong}</div>
               </div>
             </div>
-            <div class="col-6 col-md-3">
-              <div class="bg-light rounded-3 p-3">
-                <div class="muted-label">오답 노트</div>
-                <div class="h3 mb-0">${wrongCount}</div>
+            <div class="col-12 col-md-4">
+              <div class="sub-surface rounded-3 p-3">
+                <div class="muted-label">이번 회차 틀린 번호</div>
+                <div class="h6 mb-0 mt-1">
+                  ${sessionWrongNumbers.length > 0 ? sessionWrongNumbers.join(", ") + "번" : "없음"}
+                </div>
               </div>
             </div>
           </div>
 
           <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
-            <button class="btn btn-primary" onclick="showHome()">단원 선택으로</button>
-            <button class="btn btn-outline-danger"
-              onclick="startReview()"
-              ${wrongCount === 0 ? "disabled" : ""}>
-              오답 다시 복습하기
-            </button>
+            <button class="btn btn-primary" onclick="showHome()">대시보드 · 단원 선택으로</button>
+            ${mode === "review" && activeReviewDate
+              ? `<button class="btn btn-outline-danger" onclick="startReviewByDate('${activeReviewDate}')">
+                  같은 날짜 오답 다시 풀기
+                </button>`
+              : ""}
           </div>
         </div>
       `;
     }
 
-    loadQuizData();
+    // 앱 시작 진입점: 테마 적용 및 인증 여부 확인 후 분기
+    async function initApp() {
+      applyTheme(getSavedTheme());
+      const loggedIn = await isAuthenticated();
+      if (loggedIn) {
+        await loadQuizData();
+      } else {
+        renderLogin();
+      }
+    }
+
+    initApp();
   </script>
 </body>
 </html>
