@@ -58,13 +58,13 @@
     }
 
     .header-select {
-      background-color: rgba(255, 255, 255, 0.14);
+      background-color: rgba(255, 255, 255, 0.16);
       color: #ffffff;
       border-color: rgba(255, 255, 255, 0.45);
     }
 
     .header-select:focus {
-      background-color: rgba(255, 255, 255, 0.22);
+      background-color: rgba(255, 255, 255, 0.24);
       color: #ffffff;
       border-color: #ffffff;
       box-shadow: none;
@@ -144,15 +144,16 @@
       </div>
       <div class="d-flex flex-wrap align-items-center gap-2">
         <button id="theme-toggle-btn" class="btn btn-outline-light btn-sm" onclick="toggleTheme()">
-          다크M
+          다크 모드
         </button>
         <div class="d-flex align-items-center gap-1">
+          <label for="auto-next-select" class="small mb-0 text-white-50 text-nowrap">정답 자동 전환</label>
           <select
             id="auto-next-select"
             class="form-select form-select-sm header-select"
             style="width: auto;"
             onchange="onChangeAutoNextDelay(this.value)">
-            <option value="0">자동OFF</option>
+            <option value="0">끄기</option>
             <option value="1">1초</option>
             <option value="2">2초</option>
             <option value="3">3초</option>
@@ -160,7 +161,21 @@
             <option value="10">10초</option>
           </select>
         </div>
-        <div id="header-actions" class="d-flex gap-2"></div>
+        <div id="header-actions" class="d-flex flex-wrap align-items-center gap-2">
+          <div id="header-nav-wrapper" class="d-none align-items-center gap-1">
+            <label for="header-unit-select" class="small mb-0 text-white-50 text-nowrap">단원 선택</label>
+            <select
+              id="header-unit-select"
+              class="form-select form-select-sm header-select"
+              style="width: auto; max-width: 220px;"
+              onchange="onChangeHeaderNav(this.value)">
+              <option value="home">대시보드 (전체 단원)</option>
+            </select>
+          </div>
+          <button id="header-logout-btn" class="btn btn-outline-light btn-sm d-none" onclick="logout()">
+            로그아웃
+          </button>
+        </div>
       </div>
     </div>
   </header>
@@ -171,6 +186,6 @@
     </div>
   </main>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=2"></script>
 </body>
 </html>

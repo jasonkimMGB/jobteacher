@@ -88,7 +88,7 @@ function applyTheme(theme) {
 
   const toggleBtn = document.getElementById("theme-toggle-btn");
   if (toggleBtn) {
-    toggleBtn.textContent = theme === "dark" ? "정상(라이트) 모드" : "다크 모드";
+    toggleBtn.textContent = theme === "dark" ? "정상" : "다크";
   }
 
   if (document.getElementById("wrongRateChart") && selectedDashboardDate) {
@@ -210,38 +210,39 @@ async function isAuthenticated() {
   return savedHash === EXPECTED_PASSWORD_HASH;
 }
 
-// 헤더 우측 액션(대시보드/단원 바로 이동 셀렉트 박스 + 로그아웃 버튼) 갱신
+// 헤더 우측 액션(단원 선택 셀렉트 박스 + 로그아웃 버튼) 갱신
 function updateHeaderActions(loggedIn) {
   isLoggedInState = loggedIn;
-  const headerActions = document.getElementById("header-actions");
-  if (!headerActions) return;
+  const navWrapper = document.getElementById("header-nav-wrapper");
+  const selectEl = document.getElementById("header-unit-select");
+  const logoutBtn = document.getElementById("header-logout-btn");
+
+  if (!navWrapper || !selectEl || !logoutBtn) return;
 
   if (!loggedIn) {
-    headerActions.innerHTML = "";
+    navWrapper.classList.add("d-none");
+    navWrapper.classList.remove("d-flex");
+    logoutBtn.classList.add("d-none");
     return;
   }
 
+  navWrapper.classList.remove("d-none");
+  navWrapper.classList.add("d-flex");
+  logoutBtn.classList.remove("d-none");
+
   const currentSelectValue = mode === "test" && activeUnitId ? activeUnitId : "home";
 
-  headerActions.innerHTML = `
-    <div class="d-flex align-items-center gap-1">
-      <select
-        id="header-unit-select"
-        class="form-select form-select-sm header-select"
-        style="width: auto; max-width: 220px;"
-        onchange="onChangeHeaderNav(this.value)">
-        <option value="home" ${currentSelectValue === "home" ? "selected" : ""}>
-          대시보드 (전체 단원)
-        </option>
-        ${units.map((unit, idx) => `
-          <option value="${unit.id}" ${currentSelectValue === unit.id ? "selected" : ""}>
-            ${idx + 1}단원. ${unit.title}
-          </option>
-        `).join("")}
-      </select>
-    </div>
-    <button class="btn btn-outline-light btn-sm" onclick="logout()">로그아웃</button>
+  selectEl.innerHTML = `
+    <option value="home" ${currentSelectValue === "home" ? "selected" : ""}>
+      대시보드 (전체 단원)
+    </option>
+    ${units.map((unit, idx) => `
+      <option value="${unit.id}" ${currentSelectValue === unit.id ? "selected" : ""}>
+        ${idx + 1}단원. ${unit.title} (${(unit.questions || []).length}문항)
+      </option>
+    `).join("")}
   `;
+  selectEl.value = currentSelectValue;
 }
 
 // 헤더 단원 선택 셀렉트 박스 변경 시 즉시 이동
@@ -520,7 +521,25 @@ function showHome() {
       </div>
     </div>
 
-    <h2 class="h4 mb-3">단원별 테스트</h2>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h2 class="h4 mb-0">단원별 테스트</h2>
+      <div class="d-flex align-items-center gap-2">
+        <label for="body-unit-select" class="small fw-semibold text-secondary mb-0 text-nowrap">단원 바로 선택:</label>
+        <select
+          id="body-unit-select"
+          class="form-select form-select-sm"
+          style="width: auto; min-width: 220px;"
+          onchange="if (this.value) startUnit(this.value)">
+          <option value="">-- 단원을 선택하세요 --</option>
+          ${units.map((unit, idx) => `
+            <option value="${unit.id}">
+              ${idx + 1}단원. ${unit.title} (${(unit.questions || []).length}문항)
+            </option>
+          `).join("")}
+        </select>
+      </div>
+    </div>
+
     <div class="row g-3">
       ${units.map(unit => {
         const count = (unit.questions || []).length;
