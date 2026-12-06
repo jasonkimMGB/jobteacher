@@ -4,7 +4,7 @@ const THEME_STORAGE_KEY = "vocationalQuizTheme";
 const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
 
 // 과정명 + 지정 일자 결합 문자열의 SHA-256 해시값 (원문 비노출)
-const EXPECTED_PASSWORD_HASH = "b13afd75096ceb7ab72a6cb5204476ca0f2a17299c7cd16560ad74d04441c15e";
+const EXPECTED_PASSWORD_HASH = "e8251fc4f213a10f4cbacd2d2221f48a4160fdf10019ffae0b7b4f26a978d264";
 
 const ICON_HIDE_OPTIONS = `
   <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
