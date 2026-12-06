@@ -57,6 +57,24 @@
       color: white;
     }
 
+    .header-select {
+      background-color: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.45);
+    }
+
+    .header-select:focus {
+      background-color: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      border-color: #ffffff;
+      box-shadow: none;
+    }
+
+    .header-select option {
+      background-color: #1c2230;
+      color: #ffffff;
+    }
+
     .card {
       background-color: var(--card-bg);
       border: 0;
@@ -128,6 +146,21 @@
         <button id="theme-toggle-btn" class="btn btn-outline-light btn-sm" onclick="toggleTheme()">
           다크 모드
         </button>
+        <div class="d-flex align-items-center gap-1">
+          <label for="auto-next-select" class="small mb-0 text-white-50 text-nowrap">정답 자동 전환</label>
+          <select
+            id="auto-next-select"
+            class="form-select form-select-sm header-select"
+            style="width: auto;"
+            onchange="onChangeAutoNextDelay(this.value)">
+            <option value="0">끄기</option>
+            <option value="1">1초</option>
+            <option value="2">2초</option>
+            <option value="3">3초</option>
+            <option value="5">5초</option>
+            <option value="10">10초</option>
+          </select>
+        </div>
         <div id="header-actions" class="d-flex gap-2"></div>
       </div>
     </div>

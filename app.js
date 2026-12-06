@@ -1,6 +1,7 @@
 const STORAGE_KEY = "vocationalQuizWrongNotesByDate";
 const AUTH_SESSION_KEY = "vocationalQuizAuthHash";
 const THEME_STORAGE_KEY = "vocationalQuizTheme";
+const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
 
 // 과정명 + 지정 일자 결합 문자열의 SHA-256 해시값 (원문 비노출)
 const EXPECTED_PASSWORD_HASH = "b13afd75096ceb7ab72a6cb5204476ca0f2a17299c7cd16560ad74d04441c15e";
@@ -19,6 +20,61 @@ let sessionWrongNumbers = [];
 let selectedDashboardDate = "";
 let wrongRateChart = null;
 let isLoggedInState = false;
+let autoNextTimeoutId = null;
+let autoNextIntervalId = null;
+
+// 정답 자동 전환 시간(초) 설정 관리
+function getSavedAutoNextDelay() {
+  const saved = Number(localStorage.getItem(AUTO_NEXT_STORAGE_KEY));
+  const allowed = [0, 1, 2, 3, 5, 10];
+  return allowed.includes(saved) ? saved : 0;
+}
+
+function initAutoNextSelect() {
+  const selectEl = document.getElementById("auto-next-select");
+  if (!selectEl) return;
+  selectEl.value = String(getSavedAutoNextDelay());
+}
+
+function onChangeAutoNextDelay(value) {
+  const seconds = Number(value);
+  localStorage.setItem(AUTO_NEXT_STORAGE_KEY, String(seconds));
+}
+
+function clearAutoNextTimers() {
+  if (autoNextTimeoutId !== null) {
+    clearTimeout(autoNextTimeoutId);
+    autoNextTimeoutId = null;
+  }
+  if (autoNextIntervalId !== null) {
+    clearInterval(autoNextIntervalId);
+    autoNextIntervalId = null;
+  }
+}
+
+function startAutoNextTimer(seconds) {
+  clearAutoNextTimers();
+  if (!seconds || seconds <= 0) return;
+
+  let remaining = seconds;
+  const countdownEl = document.getElementById("auto-next-countdown");
+  if (countdownEl) {
+    countdownEl.textContent = `${remaining}초 후 자동으로 다음 문제로 이동합니다...`;
+  }
+
+  autoNextIntervalId = setInterval(() => {
+    remaining -= 1;
+    const el = document.getElementById("auto-next-countdown");
+    if (el && remaining > 0) {
+      el.textContent = `${remaining}초 후 자동으로 다음 문제로 이동합니다...`;
+    }
+  }, 1000);
+
+  autoNextTimeoutId = setTimeout(() => {
+    clearAutoNextTimers();
+    nextQuestion();
+  }, seconds * 1000);
+}
 
 // 테마(정상/다크모드) 초기화 및 전환
 function getSavedTheme() {
@@ -168,12 +224,14 @@ function updateHeaderActions(loggedIn) {
 }
 
 function logout() {
+  clearAutoNextTimers();
   sessionStorage.removeItem(AUTH_SESSION_KEY);
   renderLogin();
 }
 
 // 로그인 화면 렌더링
 function renderLogin() {
+  clearAutoNextTimers();
   updateHeaderActions(false);
   document.getElementById("app").innerHTML = `
     <div class="row justify-content-center mt-4">
@@ -336,6 +394,7 @@ async function loadQuizData() {
 
 // 대시보드 및 단원 선택 화면
 function showHome() {
+  clearAutoNextTimers();
   updateHeaderActions(true);
   const dates = getAvailableDates();
   const todayStr = getTodayDateString();
@@ -572,6 +631,7 @@ function renderDashboardChart(dateStr) {
 
 // 단원별 테스트 시작
 function startUnit(unitId) {
+  clearAutoNextTimers();
   currentQuestions = questions.filter(q => q.unitId === unitId);
   currentIndex = 0;
   selectedChoice = null;
@@ -586,6 +646,7 @@ function startUnit(unitId) {
 
 // 선택한 날짜의 오답 노트 다시 풀기 시작
 function startReviewByDate(dateStr) {
+  clearAutoNextTimers();
   const targetQuestions = getWrongQuestionsForDate(dateStr);
   if (targetQuestions.length === 0) {
     showHome();
@@ -605,6 +666,7 @@ function startReviewByDate(dateStr) {
 }
 
 function renderQuestion() {
+  clearAutoNextTimers();
   if (currentIndex >= currentQuestions.length) {
     renderResult();
     return;
@@ -649,8 +711,9 @@ function renderQuestion() {
 
       <div id="feedback" class="mt-4"></div>
 
-      <div class="d-flex justify-content-end mt-4">
-        <button id="next-button" class="btn btn-primary"
+      <div class="d-flex justify-content-between align-items-center gap-2 mt-4">
+        <div id="auto-next-countdown" class="small text-primary fw-semibold"></div>
+        <button id="next-button" class="btn btn-primary ms-auto"
           onclick="nextQuestion()" disabled>
           ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
         </button>
@@ -693,15 +756,25 @@ function selectChoice(choiceIndex) {
   `;
 
   document.getElementById("next-button").disabled = false;
+
+  // 문제를 맞힌 경우 헤더에서 선택한 시간(초) 후 자동 전환
+  if (isCorrect) {
+    const autoDelay = getSavedAutoNextDelay();
+    if (autoDelay > 0) {
+      startAutoNextTimer(autoDelay);
+    }
+  }
 }
 
 function nextQuestion() {
   if (selectedChoice === null) return;
+  clearAutoNextTimers();
   currentIndex++;
   renderQuestion();
 }
 
 function renderResult() {
+  clearAutoNextTimers();
   const todayStr = getTodayDateString();
   let saveStatusMessage = "";
 
@@ -761,9 +834,10 @@ function renderResult() {
   `;
 }
 
-// 앱 시작 진입점: 테마 적용 및 인증 여부 확인 후 분기
+// 앱 시작 진입점: 테마·자동전환 설정 적용 및 인증 여부 확인 후 분기
 async function initApp() {
   applyTheme(getSavedTheme());
+  initAutoNextSelect();
   const loggedIn = await isAuthenticated();
   if (loggedIn) {
     await loadQuizData();
