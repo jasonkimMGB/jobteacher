@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>직업훈련교사 학습 퀴즈</title>
+
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+    rel="stylesheet">
+
+  <style>
+    body {
+      background: #f5f7fb;
+      color: #20283a;
+    }
+
+    .app-header {
+      background: linear-gradient(135deg, #223b75, #4b70c9);
+      color: white;
+    }
+
+    .card {
+      border: 0;
+      border-radius: 1rem;
+      box-shadow: 0 6px 24px rgba(31, 48, 88, .08);
+    }
+
+    .unit-card {
+      cursor: pointer;
+      transition: transform .15s ease, box-shadow .15s ease;
+    }
+
+    .unit-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 10px 28px rgba(31, 48, 88, .14);
+    }
+
+    .choice-btn {
+      text-align: left;
+      white-space: normal;
+      padding: .85rem 1rem;
+      border-radius: .75rem;
+    }
+
+    .choice-btn.correct {
+      border-color: #198754;
+      background: #e9f7ef;
+      color: #146c43;
+    }
+
+    .choice-btn.incorrect {
+      border-color: #dc3545;
+      background: #fff0f1;
+      color: #b02a37;
+    }
+
+    .explanation {
+      border-left: 4px solid #526fd1;
+      background: #f0f3ff;
+      border-radius: .5rem;
+    }
+
+    .muted-label {
+      color: #75809a;
+      font-size: .9rem;
+    }
+  </style>
+</head>
+
+<body>
+  <header class="app-header py-4 mb-4">
+    <div class="container d-flex justify-content-between align-items-center gap-3">
+      <div>
+        <h1 class="h3 mb-1">직업훈련교사 학습 퀴즈</h1>
+        <p class="mb-0 opacity-75">단원별 테스트 · 오답 노트 · 다시 복습하기</p>
+      </div>
+      <button class="btn btn-light" onclick="showHome()">단원 선택</button>
+    </div>
+  </header>
+
+  <main class="container pb-5">
+    <div id="app">
+      <div class="text-center py-5">퀴즈 데이터를 불러오는 중입니다...</div>
+    </div>
+  </main>
+
+  <script>
+    const STORAGE_KEY = "vocationalQuizWrongNotes";
+
+    let units = [];
+    let questions = [];
+    let currentQuestions = [];
+    let currentIndex = 0;
+    let selectedChoice = null;
+    let mode = "test";
+    let sessionCorrect = 0;
+    let sessionWrong = 0;
+
+    // 외부 JSON 파일을 가져옵니다.
+    async function loadQuizData() {
+      try {
+        const response = await fetch("./quiz-data.json");
+
+        if (!response.ok) {
+          throw new Error(`데이터 요청 실패: ${response.status}`);
+        }
+
+        const data = await response.json();
+        units = data.units || [];
+
+        // 단원 정보와 문항을 합쳐 화면에서 사용하기 쉬운 배열로 변환
+        questions = units.flatMap(unit =>
+          (unit.questions || []).map(question => ({
+            ...question,
+            unitId: unit.id,
+            unitTitle: unit.title
+          }))
+        );
+
+        showHome();
+      } catch (error) {
+        document.getElementById("app").innerHTML = `
+          <div class="alert alert-danger">
+            퀴즈 데이터를 불러오지 못했습니다.
+            <small>${error.message}</small>
+            <hr>
+            <div>
+              <code>index.html</code>과 <code>quiz-data.json</code>이 같은 폴더에 있는지 확인하고,
+              로컬 웹 서버로 실행해 주세요.
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function getWrongIds() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      } catch {
+        return [];
+      }
+    }
+
+    function saveWrongIds(ids) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify([...new Set(ids)]));
+    }
+
+    function showHome() {
+      const wrongIds = getWrongIds();
+      const app = document.getElementById("app");
+
+      app.innerHTML = `
+        <div class="row g-4 mb-4">
+          <div class="col-md-6">
+            <div class="card p-4 h-100">
+              <div class="muted-label">저장된 오답</div>
+              <div class="display-6 fw-bold">${wrongIds.length}문항</div>
+              <button class="btn btn-danger mt-3"
+                onclick="startReview()"
+                ${wrongIds.length === 0 ? "disabled" : ""}>
+                오답 노트 복습하기
+              </button>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="card p-4 h-100">
+              <div class="muted-label">학습 안내</div>
+              <p class="mb-0">
+                단원을 선택해 테스트를 시작하세요. 보기를 선택하면 정답 여부와 해설이 표시됩니다.
+                틀린 문항은 오답 노트에 자동 저장됩니다.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="h4 mb-3">단원별 테스트</h2>
+        <div class="row g-3">
+          ${units.map(unit => {
+            const count = (unit.questions || []).length;
+            return `
+              <div class="col-md-6 col-lg-4">
+                <div class="card unit-card p-4 h-100"
+                  onclick="startUnit('${unit.id}')">
+                  <div class="muted-label">${unit.id}</div>
+                  <h3 class="h5 mt-2 mb-3">${unit.title}</h3>
+                  <div class="d-flex justify-content-between align-items-center mt-auto">
+                    <span class="text-secondary">${count}문항</span>
+                    <span class="btn btn-outline-primary btn-sm">테스트 시작</span>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function startUnit(unitId) {
+      currentQuestions = questions.filter(q => q.unitId === unitId);
+      currentIndex = 0;
+      selectedChoice = null;
+      mode = "test";
+      sessionCorrect = 0;
+      sessionWrong = 0;
+      renderQuestion();
+    }
+
+    function startReview() {
+      const wrongIds = getWrongIds();
+      currentQuestions = questions.filter(q => wrongIds.includes(q.id));
+
+      if (currentQuestions.length === 0) {
+        showHome();
+        return;
+      }
+
+      currentIndex = 0;
+      selectedChoice = null;
+      mode = "review";
+      sessionCorrect = 0;
+      sessionWrong = 0;
+      renderQuestion();
+    }
+
+    function renderQuestion() {
+      if (currentIndex >= currentQuestions.length) {
+        renderResult();
+        return;
+      }
+
+      selectedChoice = null;
+      const q = currentQuestions[currentIndex];
+      const progress = Math.round((currentIndex / currentQuestions.length) * 100);
+      const modeLabel = mode === "review" ? "오답 노트 복습" : "단원 테스트";
+
+      document.getElementById("app").innerHTML = `
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <div class="muted-label">${modeLabel}</div>
+            <h2 class="h5 mb-0">${q.unitTitle}</h2>
+          </div>
+          <button class="btn btn-outline-secondary btn-sm" onclick="showHome()">나가기</button>
+        </div>
+
+        <div class="progress mb-4">
+          <div class="progress-bar" style="width:${progress}%"></div>
+        </div>
+
+        <div class="card p-4 p-md-5">
+          <div class="muted-label mb-2">
+            ${currentIndex + 1} / ${currentQuestions.length} · ${q.number}번
+          </div>
+
+          <h3 class="h5 mb-4">${q.question}</h3>
+
+          <div class="d-grid gap-2">
+            ${q.choices.map((choice, index) => `
+              <button class="btn btn-outline-secondary choice-btn"
+                id="choice-${index}"
+                onclick="selectChoice(${index})">
+                <strong class="me-2">${index + 1}.</strong>${choice}
+              </button>
+            `).join("")}
+          </div>
+
+          <div id="feedback" class="mt-4"></div>
+
+          <div class="d-flex justify-content-end mt-4">
+            <button id="next-button" class="btn btn-primary"
+              onclick="nextQuestion()" disabled>
+              ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function selectChoice(choiceIndex) {
+      if (selectedChoice !== null) return;
+
+      selectedChoice = choiceIndex;
+      const q = currentQuestions[currentIndex];
+      const isCorrect = choiceIndex === q.answer;
+
+      document.querySelectorAll(".choice-btn").forEach((button, index) => {
+        button.disabled = true;
+        if (index === q.answer) button.classList.add("correct");
+        if (index === choiceIndex && !isCorrect) {
+          button.classList.add("incorrect");
+        }
+      });
+
+      if (isCorrect) {
+        sessionCorrect++;
+        saveWrongIds(getWrongIds().filter(id => id !== q.id));
+      } else {
+        sessionWrong++;
+        saveWrongIds([...getWrongIds(), q.id]);
+      }
+
+      document.getElementById("feedback").innerHTML = `
+        <div class="alert ${isCorrect ? "alert-success" : "alert-danger"}">
+          <strong>${isCorrect ? "정답입니다!" : "오답입니다."}</strong>
+          ${isCorrect ? "" : ` 정답은 ${q.answer + 1}번입니다.`}
+        </div>
+        <div class="explanation p-3">
+          <strong>추가 설명</strong>
+          <div class="mt-1">${q.explanation || "등록된 설명이 없습니다."}</div>
+        </div>
+      `;
+
+      document.getElementById("next-button").disabled = false;
+    }
+
+    function nextQuestion() {
+      if (selectedChoice === null) return;
+      currentIndex++;
+      renderQuestion();
+    }
+
+    function renderResult() {
+      const wrongCount = getWrongIds().length;
+
+      document.getElementById("app").innerHTML = `
+        <div class="card p-4 p-md-5 text-center">
+          <div class="muted-label">${mode === "review" ? "오답 노트" : "단원 테스트"}</div>
+          <h2 class="display-6 fw-bold mt-2">
+            ${mode === "review" ? "복습 완료!" : "테스트 완료!"}
+          </h2>
+
+          <p class="text-secondary">
+            ${mode === "review"
+              ? "정답을 맞힌 문항은 오답 노트에서 자동으로 제거됩니다."
+              : "틀린 문항은 오답 노트에 저장되었습니다."}
+          </p>
+
+          <div class="row g-3 justify-content-center my-3">
+            <div class="col-6 col-md-3">
+              <div class="bg-light rounded-3 p-3">
+                <div class="muted-label">정답</div>
+                <div class="h3 mb-0 text-success">${sessionCorrect}</div>
+              </div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="bg-light rounded-3 p-3">
+                <div class="muted-label">오답</div>
+                <div class="h3 mb-0 text-danger">${sessionWrong}</div>
+              </div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="bg-light rounded-3 p-3">
+                <div class="muted-label">오답 노트</div>
+                <div class="h3 mb-0">${wrongCount}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+            <button class="btn btn-primary" onclick="showHome()">단원 선택으로</button>
+            <button class="btn btn-outline-danger"
+              onclick="startReview()"
+              ${wrongCount === 0 ? "disabled" : ""}>
+              오답 다시 복습하기
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    loadQuizData();
+  </script>
+</body>
+</html>
