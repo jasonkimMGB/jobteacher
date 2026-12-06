@@ -6,6 +6,20 @@ const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
 // 과정명 + 지정 일자 결합 문자열의 SHA-256 해시값 (원문 비노출)
 const EXPECTED_PASSWORD_HASH = "b13afd75096ceb7ab72a6cb5204476ca0f2a17299c7cd16560ad74d04441c15e";
 
+const ICON_HIDE_OPTIONS = `
+  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
+    <path d="M13.359 11.238C15.06 9.72 16 8 16 8s-3-5.5-8-5.5a7 7 0 0 0-2.79.588l.77.771A6 6 0 0 1 8 3.5c2.12 0 3.879 1.168 5.168 2.457A13 13 0 0 1 14.828 8q-.086.13-.195.288c-.335.48-.83 1.12-1.465 1.755q-.247.248-.517.486z"/>
+    <path d="M11.297 9.176a3.5 3.5 0 0 0-4.474-4.474l.823.823a2.5 2.5 0 0 1 2.829 2.829zm-2.943 1.299.822.822a3.5 3.5 0 0 1-4.474-4.474l.823.823a2.5 2.5 0 0 0 2.829 2.829"/>
+    <path d="M3.35 5.47q-.27.24-.518.487A13 13 0 0 0 1.172 8l.195.288c.335.48.83 1.12 1.465 1.755C4.121 11.332 5.881 12.5 8 12.5c.716 0 1.39-.133 2.02-.36l.77.772A7 7 0 0 1 8 13.5C3 13.5 0 8 0 8s.939-1.721 2.641-3.238l.708.709zm10.296 8.884-12-12 .708-.708 12 12z"/>
+  </svg>
+`;
+
+const ICON_SHOW_OPTIONS = `
+  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
+    <path d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.464 1.464 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.686.705-1.987 1.987l.169.311c.446.82.023 1.841-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1a1.464 1.464 0 0 1 .872 2.105l-.17.31c-.698 1.283.705 2.686 1.987 1.987l.311-.169a1.464 1.464 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.464 1.464 0 0 1 2.105-.872l.31.17c1.283.698 2.686-.705 1.987-1.987l-.169-.311a1.464 1.464 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.464 1.464 0 0 1-.872-2.105l.17-.31c.698-1.283-.705-2.686-1.987-1.987l-.311.169a1.464 1.464 0 0 1-2.105-.872zM8 10.93a2.929 2.929 0 1 1 0-5.86 2.929 2.929 0 0 1 0 5.858z"/>
+  </svg>
+`;
+
 let units = [];
 let questions = [];
 let currentQuestions = [];
@@ -22,6 +36,47 @@ let wrongRateChart = null;
 let isLoggedInState = false;
 let autoNextTimeoutId = null;
 let autoNextIntervalId = null;
+let isHeaderOptionsExpanded = true;
+
+// 단원명 앞 10자까지만 간략 표시
+function formatShortUnitTitle(title, maxLen = 10) {
+  if (!title) return "";
+  return title.length > maxLen ? `${title.slice(0, maxLen)}…` : title;
+}
+
+// 상단 옵션 영역 보이기/숨기기 상태 및 아이콘/문구 제어
+function setHeaderOptionsExpanded(expanded) {
+  isHeaderOptionsExpanded = Boolean(expanded);
+  const panelEl = document.getElementById("header-options-panel");
+  const toggleBtn = document.getElementById("header-options-toggle");
+  const iconEl = document.getElementById("header-options-toggle-icon");
+  const labelEl = document.getElementById("header-options-toggle-label");
+
+  if (panelEl) {
+    panelEl.classList.toggle("d-none", !isHeaderOptionsExpanded);
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", String(isHeaderOptionsExpanded));
+  }
+  if (iconEl) {
+    iconEl.innerHTML = isHeaderOptionsExpanded ? ICON_HIDE_OPTIONS : ICON_SHOW_OPTIONS;
+  }
+  if (labelEl) {
+    labelEl.textContent = isHeaderOptionsExpanded ? "옵션 숨기기" : "옵션 보이기";
+  }
+}
+
+function toggleHeaderOptions() {
+  clearActiveFocus();
+  setHeaderOptionsExpanded(!isHeaderOptionsExpanded);
+}
+
+// 모바일 터치 잔상 및 포커스 초기화 유틸리티
+function clearActiveFocus() {
+  if (document.activeElement && typeof document.activeElement.blur === "function") {
+    document.activeElement.blur();
+  }
+}
 
 // 정답 자동 전환 시간(초) 설정 관리
 function getSavedAutoNextDelay() {
@@ -76,7 +131,7 @@ function startAutoNextTimer(seconds) {
   }, seconds * 1000);
 }
 
-// 테마(정상/다크모드) 초기화 및 전환
+// 테마(라이트/다크) 초기화 및 전환 - 버튼에 현재 상태 표시
 function getSavedTheme() {
   const saved = localStorage.getItem(THEME_STORAGE_KEY);
   return saved === "dark" ? "dark" : "light";
@@ -88,7 +143,7 @@ function applyTheme(theme) {
 
   const toggleBtn = document.getElementById("theme-toggle-btn");
   if (toggleBtn) {
-    toggleBtn.textContent = theme === "dark" ? "정상" : "다크";
+    toggleBtn.textContent = theme === "dark" ? "다크" : "라이트";
   }
 
   if (document.getElementById("wrongRateChart") && selectedDashboardDate) {
@@ -97,6 +152,7 @@ function applyTheme(theme) {
 }
 
 function toggleTheme() {
+  clearActiveFocus();
   const current = document.documentElement.getAttribute("data-bs-theme") || "light";
   const next = current === "dark" ? "light" : "dark";
   applyTheme(next);
@@ -213,32 +269,29 @@ async function isAuthenticated() {
 // 헤더 우측 액션(단원 선택 셀렉트 박스 + 로그아웃 버튼) 갱신
 function updateHeaderActions(loggedIn) {
   isLoggedInState = loggedIn;
-  const navWrapper = document.getElementById("header-nav-wrapper");
   const selectEl = document.getElementById("header-unit-select");
   const logoutBtn = document.getElementById("header-logout-btn");
 
-  if (!navWrapper || !selectEl || !logoutBtn) return;
+  if (!selectEl || !logoutBtn) return;
 
   if (!loggedIn) {
-    navWrapper.classList.add("d-none");
-    navWrapper.classList.remove("d-flex");
+    selectEl.classList.add("d-none");
     logoutBtn.classList.add("d-none");
     return;
   }
 
-  navWrapper.classList.remove("d-none");
-  navWrapper.classList.add("d-flex");
+  selectEl.classList.remove("d-none");
   logoutBtn.classList.remove("d-none");
 
   const currentSelectValue = mode === "test" && activeUnitId ? activeUnitId : "home";
 
   selectEl.innerHTML = `
     <option value="home" ${currentSelectValue === "home" ? "selected" : ""}>
-      대시보드 (전체 단원)
+      대시보드
     </option>
     ${units.map((unit, idx) => `
       <option value="${unit.id}" ${currentSelectValue === unit.id ? "selected" : ""}>
-        ${idx + 1}단원. ${unit.title} (${(unit.questions || []).length}문항)
+        ${idx + 1}. ${formatShortUnitTitle(unit.title, 10)}
       </option>
     `).join("")}
   `;
@@ -247,6 +300,7 @@ function updateHeaderActions(loggedIn) {
 
 // 헤더 단원 선택 셀렉트 박스 변경 시 즉시 이동
 function onChangeHeaderNav(value) {
+  clearActiveFocus();
   if (!value || value === "home") {
     showHome();
     return;
@@ -260,9 +314,10 @@ function logout() {
   renderLogin();
 }
 
-// 로그인 화면 렌더링
+// 로그인 화면 렌더링 (옵션 영역 보이기)
 function renderLogin() {
   clearAutoNextTimers();
+  setHeaderOptionsExpanded(true);
   updateHeaderActions(false);
   document.getElementById("app").innerHTML = `
     <div class="row justify-content-center mt-4">
@@ -408,6 +463,7 @@ async function loadQuizData() {
 
     showHome();
   } catch (error) {
+    setHeaderOptionsExpanded(true);
     updateHeaderActions(true);
     document.getElementById("app").innerHTML = `
       <div class="alert alert-danger">
@@ -423,12 +479,14 @@ async function loadQuizData() {
   }
 }
 
-// 대시보드 및 단원 선택 화면
+// 대시보드 및 단원 선택 화면 (옵션 영역 보이기)
 function showHome() {
   clearAutoNextTimers();
+  clearActiveFocus();
   activeUnitId = null;
   activeReviewDate = null;
   mode = "test";
+  setHeaderOptionsExpanded(true);
   updateHeaderActions(true);
 
   const dates = getAvailableDates();
@@ -453,13 +511,11 @@ function showHome() {
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
-          <label for="dashboard-date-select" class="form-label mb-0 small fw-semibold text-secondary">
-            조회 일자:
-          </label>
           <select
             id="dashboard-date-select"
             class="form-select form-select-sm"
-            style="width: auto; min-width: 150px;"
+            style="width: auto; min-width: 145px;"
+            aria-label="조회 일자"
             onchange="onChangeDashboardDate(this.value)">
             ${dates.length > 0
               ? dates.map(d => `
@@ -475,7 +531,7 @@ function showHome() {
             class="btn btn-danger btn-sm"
             onclick="startReviewByDate('${selectedDashboardDate}')"
             ${wrongQuestionsForSelected.length === 0 ? "disabled" : ""}>
-            선택 일자 오답 다시 풀기 (${wrongQuestionsForSelected.length}문항)
+            오답 다시 풀기 (${wrongQuestionsForSelected.length})
           </button>
         </div>
       </div>
@@ -523,21 +579,19 @@ function showHome() {
 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
       <h2 class="h4 mb-0">단원별 테스트</h2>
-      <div class="d-flex align-items-center gap-2">
-        <label for="body-unit-select" class="small fw-semibold text-secondary mb-0 text-nowrap">단원 바로 선택:</label>
-        <select
-          id="body-unit-select"
-          class="form-select form-select-sm"
-          style="width: auto; min-width: 220px;"
-          onchange="if (this.value) startUnit(this.value)">
-          <option value="">-- 단원을 선택하세요 --</option>
-          ${units.map((unit, idx) => `
-            <option value="${unit.id}">
-              ${idx + 1}. ${unit.title} (${(unit.questions || []).length}문항)
-            </option>
-          `).join("")}
-        </select>
-      </div>
+      <select
+        id="body-unit-select"
+        class="form-select form-select-sm"
+        style="width: auto;"
+        aria-label="단원 바로 선택"
+        onchange="if (this.value) startUnit(this.value)">
+        <option value="">단원 바로 이동</option>
+        ${units.map((unit, idx) => `
+          <option value="${unit.id}">
+            ${idx + 1}. ${formatShortUnitTitle(unit.title, 10)}
+          </option>
+        `).join("")}
+      </select>
     </div>
 
     <div class="row g-3">
@@ -591,10 +645,7 @@ function renderDashboardChart(dateStr) {
   const store = getWrongNotesStore();
   const dayData = store[dateStr] || {};
 
-  const labels = units.map(u => {
-    const shortTitle = u.title.length > 10 ? u.title.slice(0, 10) + "…" : u.title;
-    return shortTitle;
-  });
+  const labels = units.map(u => formatShortUnitTitle(u.title, 10));
 
   const wrongRates = units.map(u => {
     const total = (u.questions || []).length;
@@ -682,9 +733,10 @@ function renderDashboardChart(dateStr) {
   });
 }
 
-// 단원별 테스트 시작
+// 단원별 테스트 시작 (상단 옵션 자동 숨기기)
 function startUnit(unitId) {
   clearAutoNextTimers();
+  clearActiveFocus();
   currentQuestions = questions.filter(q => q.unitId === unitId);
   currentIndex = 0;
   selectedChoice = null;
@@ -695,12 +747,14 @@ function startUnit(unitId) {
   sessionWrong = 0;
   sessionWrongNumbers = [];
   updateHeaderActions(true);
+  setHeaderOptionsExpanded(false);
   renderQuestion();
 }
 
-// 선택한 날짜의 오답 노트 다시 풀기 시작
+// 선택한 날짜의 오답 노트 다시 풀기 시작 (상단 옵션 자동 숨기기)
 function startReviewByDate(dateStr) {
   clearAutoNextTimers();
+  clearActiveFocus();
   const targetQuestions = getWrongQuestionsForDate(dateStr);
   if (targetQuestions.length === 0) {
     showHome();
@@ -717,6 +771,7 @@ function startReviewByDate(dateStr) {
   sessionWrong = 0;
   sessionWrongNumbers = [];
   updateHeaderActions(true);
+  setHeaderOptionsExpanded(false);
   renderQuestion();
 }
 
@@ -745,11 +800,14 @@ function searchWithGoogleAI() {
 
 function renderQuestion() {
   clearAutoNextTimers();
+  clearActiveFocus();
+
   if (currentIndex >= currentQuestions.length) {
     renderResult();
     return;
   }
 
+  // 상태 완전 초기화
   selectedChoice = null;
   const q = currentQuestions[currentIndex];
   const progress = Math.round((currentIndex / currentQuestions.length) * 100);
@@ -757,30 +815,35 @@ function renderQuestion() {
     ? `오답 노트 복습 (${activeReviewDate})`
     : "단원 테스트";
 
-  document.getElementById("app").innerHTML = `
+  const appEl = document.getElementById("app");
+  appEl.innerHTML = "";
+
+  appEl.innerHTML = `
     <div class="d-flex justify-content-between align-items-center mb-3">
       <div>
         <div class="muted-label">${modeLabel}</div>
         <h2 class="h5 mb-0">${q.unitTitle}</h2>
       </div>
-      <button class="btn btn-outline-secondary btn-sm" onclick="showHome()">나가기</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" onclick="showHome()">나가기</button>
     </div>
 
     <div class="progress mb-4">
       <div class="progress-bar" style="width:${progress}%"></div>
     </div>
 
-    <div class="card p-4 p-md-5">
+    <div class="card p-4 p-md-5" data-question-id="${q.id}">
       <div class="muted-label mb-2">
         ${currentIndex + 1} / ${currentQuestions.length} · ${q.number}번
       </div>
 
       <h3 class="h5 mb-4">${q.question}</h3>
 
-      <div class="d-grid gap-2">
+      <div class="d-grid gap-2" id="choices-container">
         ${q.choices.map((choice, index) => `
-          <button class="btn btn-outline-secondary choice-btn"
-            id="choice-${index}"
+          <button type="button"
+            class="btn btn-outline-secondary choice-btn"
+            id="q-${q.id}-choice-${index}"
+            data-choice-index="${index}"
             onclick="selectChoice(${index})">
             <strong class="me-2">${index + 1}.</strong>${choice}
           </button>
@@ -800,7 +863,7 @@ function renderQuestion() {
             title="직업훈련교사 평가시험 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
             구글 AI 검색
           </button>
-          <button id="next-button" class="btn btn-primary"
+          <button type="button" id="next-button" class="btn btn-primary"
             onclick="nextQuestion()" disabled>
             ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
           </button>
@@ -808,17 +871,27 @@ function renderQuestion() {
       </div>
     </div>
   `;
+
+  // 렌더링 직후 모든 보기 버튼의 선택/활성 상태 명시적 초기화
+  document.querySelectorAll(".choice-btn").forEach(btn => {
+    btn.disabled = false;
+    btn.classList.remove("correct", "incorrect", "active", "focus");
+    btn.blur();
+  });
 }
 
 function selectChoice(choiceIndex) {
   if (selectedChoice !== null) return;
 
+  clearActiveFocus();
   selectedChoice = choiceIndex;
   const q = currentQuestions[currentIndex];
   const isCorrect = choiceIndex === q.answer;
 
   document.querySelectorAll(".choice-btn").forEach((button, index) => {
     button.disabled = true;
+    button.classList.remove("correct", "incorrect", "active", "focus");
+    button.blur();
     if (index === q.answer) button.classList.add("correct");
     if (index === choiceIndex && !isCorrect) {
       button.classList.add("incorrect");
@@ -857,12 +930,16 @@ function selectChoice(choiceIndex) {
 function nextQuestion() {
   if (selectedChoice === null) return;
   clearAutoNextTimers();
+  clearActiveFocus();
+  selectedChoice = null;
   currentIndex++;
   renderQuestion();
 }
 
 function renderResult() {
   clearAutoNextTimers();
+  clearActiveFocus();
+  setHeaderOptionsExpanded(true);
   const todayStr = getTodayDateString();
   let saveStatusMessage = "";
 
@@ -911,9 +988,9 @@ function renderResult() {
       </div>
 
       <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
-        <button class="btn btn-primary" onclick="showHome()">대시보드 · 단원 선택으로</button>
+        <button type="button" class="btn btn-primary" onclick="showHome()">대시보드 · 단원 선택으로</button>
         ${mode === "review" && activeReviewDate
-          ? `<button class="btn btn-outline-danger" onclick="startReviewByDate('${activeReviewDate}')">
+          ? `<button type="button" class="btn btn-outline-danger" onclick="startReviewByDate('${activeReviewDate}')">
               같은 날짜 오답 다시 풀기
             </button>`
           : ""}
