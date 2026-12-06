@@ -533,7 +533,7 @@ function showHome() {
           <option value="">-- 단원을 선택하세요 --</option>
           ${units.map((unit, idx) => `
             <option value="${unit.id}">
-              ${idx + 1}단원. ${unit.title} (${(unit.questions || []).length}문항)
+              ${idx + 1}. ${unit.title} (${(unit.questions || []).length}문항)
             </option>
           `).join("")}
         </select>
