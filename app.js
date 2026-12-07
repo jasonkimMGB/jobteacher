@@ -589,7 +589,7 @@ async function loadQuizData() {
   }
 }
 
-// 대시보드 화면 (일 단위 그래프 카드 + 오답 다시 풀기 및 단원별 테스트 통합 카드)
+// 대시보드 화면 (일 단위 그래프 카드 + 오답 다시 풀기 및 단원별 테스트 통합 카드 + 하단 중앙 QR)
 function showHome() {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -747,6 +747,13 @@ function showHome() {
           * 일자별 단원 오답 기록은 하루 1회 최초 완료 시 저장되며 덮어쓰지 않습니다.
           ${selectedStats.testedUnits === 0 ? "<br>* 현재 선택한 날짜에 저장된 기록이 없습니다." : ""}
         </div>
+      </div>
+    </div>
+
+    <!-- 3. 대시보드 하단 중앙 QR 코드 영역 (대시보드 상태에서만 표시) -->
+    <div class="d-flex flex-column align-items-center justify-content-center mt-4">
+      <div class="bg-white p-2 rounded-3 shadow-sm">
+        <img src="./qr.png" alt="학습 퀴즈 접속 QR 코드" style="width: 200px; height: 200px;">
       </div>
     </div>
   `;
