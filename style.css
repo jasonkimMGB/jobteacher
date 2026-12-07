@@ -1,0 +1,262 @@
+:root,
+[data-bs-theme="light"] {
+  --app-bg: #f5f7fb;
+  --app-text: #20283a;
+  --header-bg: linear-gradient(135deg, #223b75, #4b70c9);
+  --card-bg: #ffffff;
+  --card-shadow: 0 6px 24px rgba(31, 48, 88, .08);
+  --card-hover-shadow: 0 10px 28px rgba(31, 48, 88, .14);
+  --sub-surface: #f8f9fa;
+  --muted-color: #75809a;
+  --choice-bg: #ffffff;
+  --choice-text: #20283a;
+  --choice-border: #ced4da;
+  --choice-hover-bg: #eef2fa;
+  --explanation-bg: #f0f3ff;
+  --explanation-border: #526fd1;
+  --correct-bg: #e9f7ef;
+  --correct-color: #146c43;
+  --incorrect-bg: #fff0f1;
+  --incorrect-color: #b02a37;
+  --modal-backdrop: rgba(18, 24, 38, 0.72);
+  --modal-surface: #ffffff;
+}
+
+[data-bs-theme="dark"] {
+  --app-bg: #121620;
+  --app-text: #e6eaf2;
+  --header-bg: linear-gradient(135deg, #162447, #2b4480);
+  --card-bg: #1c2230;
+  --card-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+  --card-hover-shadow: 0 10px 28px rgba(0, 0, 0, .5);
+  --sub-surface: #252d3f;
+  --muted-color: #9aa4bc;
+  --choice-bg: #242c3d;
+  --choice-text: #f1f5fb;
+  --choice-border: #495672;
+  --choice-hover-bg: #2e384e;
+  --explanation-bg: #222b42;
+  --explanation-border: #6f8ce8;
+  --correct-bg: #143626;
+  --correct-color: #75e0a7;
+  --incorrect-bg: #3b1920;
+  --incorrect-color: #f58c96;
+  --modal-backdrop: rgba(8, 11, 18, 0.82);
+  --modal-surface: #22293a;
+}
+
+body {
+  background: var(--app-bg);
+  color: var(--app-text);
+  transition: background-color .2s ease, color .2s ease;
+}
+
+/* 오답 시 화면 3회 블링크 효과 */
+@keyframes wrongScreenBlink {
+  0%, 100% {
+    box-shadow: inset 0 0 0 0 rgba(220, 53, 69, 0);
+    background-color: var(--app-bg);
+  }
+  50% {
+    box-shadow: inset 0 0 0 14px rgba(220, 53, 69, 0.65);
+    background-color: rgba(220, 53, 69, 0.16);
+  }
+}
+
+body.screen-blink-wrong {
+  animation: wrongScreenBlink 0.28s ease-in-out 3;
+}
+
+.app-header {
+  background: var(--header-bg);
+  color: white;
+}
+
+.header-top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.header-options-drawer {
+  margin-top: .85rem;
+  padding-top: .85rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.header-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  white-space: nowrap;
+  border-radius: .6rem;
+  flex-shrink: 0;
+}
+
+.header-select {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.header-select:focus {
+  background-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: none;
+}
+
+.header-select option {
+  background-color: #1c2230;
+  color: #ffffff;
+}
+
+.card {
+  background-color: var(--card-bg);
+  border: 0;
+  border-radius: 1rem;
+  box-shadow: var(--card-shadow);
+  transition: background-color .2s ease, box-shadow .2s ease;
+}
+
+.sub-surface {
+  background-color: var(--sub-surface);
+}
+
+.unit-card {
+  cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease, background-color .2s ease;
+}
+
+@media (hover: hover) {
+  .unit-card:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--card-hover-shadow);
+  }
+}
+
+/* 보기 영역 및 해설 모달 오버레이 */
+.choices-stage {
+  position: relative;
+  min-height: 250px;
+}
+
+.choice-explanation-modal {
+  position: absolute;
+  inset: -6px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.75rem;
+  border-radius: 0.95rem;
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(3px);
+  cursor: pointer;
+  animation: modalFadeIn .18s ease-out;
+}
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.choice-explanation-dialog {
+  width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  background: var(--modal-surface);
+  color: var(--app-text);
+  border-radius: 0.85rem;
+  padding: 1.25rem;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  border: 2px solid transparent;
+}
+
+.choice-explanation-dialog.is-correct {
+  border-color: #198754;
+}
+
+.choice-explanation-dialog.is-incorrect {
+  border-color: #dc3545;
+}
+
+/* 보기 버튼 가독성 개선 및 모바일 터치 잔상 제거 */
+.choice-btn {
+  text-align: left;
+  white-space: normal;
+  padding: .85rem 1rem;
+  border-radius: .75rem;
+  background-color: var(--choice-bg) !important;
+  color: var(--choice-text) !important;
+  border-color: var(--choice-border) !important;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.choice-btn:disabled {
+  opacity: 0.92;
+}
+
+.choice-btn:not(.correct):not(.incorrect):focus,
+.choice-btn:not(.correct):not(.incorrect):active {
+  background-color: var(--choice-bg) !important;
+  color: var(--choice-text) !important;
+  border-color: var(--choice-border) !important;
+  box-shadow: none !important;
+}
+
+@media (hover: hover) {
+  .choice-btn:not(.correct):not(.incorrect):hover {
+    background-color: var(--choice-hover-bg) !important;
+    color: var(--choice-text) !important;
+    border-color: #6f8ce8 !important;
+  }
+}
+
+@media (hover: none) {
+  .choice-btn:not(.correct):not(.incorrect):hover {
+    background-color: var(--choice-bg) !important;
+    color: var(--choice-text) !important;
+    border-color: var(--choice-border) !important;
+  }
+}
+
+.choice-btn.correct {
+  border-color: #198754 !important;
+  background: var(--correct-bg) !important;
+  color: var(--correct-color) !important;
+  opacity: 1 !important;
+}
+
+.choice-btn.incorrect {
+  border-color: #dc3545 !important;
+  background: var(--incorrect-bg) !important;
+  color: var(--incorrect-color) !important;
+  opacity: 1 !important;
+}
+
+.explanation {
+  border-left: 4px solid var(--explanation-border);
+  background: var(--explanation-bg);
+  border-radius: .5rem;
+}
+
+.muted-label {
+  color: var(--muted-color);
+  font-size: .9rem;
+}
+
+.chart-wrapper {
+  position: relative;
+  height: 300px;
+  width: 100%;
+}

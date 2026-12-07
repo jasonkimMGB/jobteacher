@@ -3,7 +3,7 @@ const AUTH_SESSION_KEY = "vocationalQuizAuthHash";
 const THEME_STORAGE_KEY = "vocationalQuizTheme";
 const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
 
-// 과정명 + 지정 일자 결합 문자열의 SHA-256 해시값 (원문 비노출)
+// 접속 암호의 SHA-256 해시값 (원문 비노출)
 const EXPECTED_PASSWORD_HASH = "e8251fc4f213a10f4cbacd2d2221f48a4160fdf10019ffae0b7b4f26a978d264";
 
 const ICON_HIDE_OPTIONS = `
@@ -78,6 +78,16 @@ function clearActiveFocus() {
   }
 }
 
+// 오답 시 화면 3회 블링크 효과
+function triggerWrongBlinkEffect() {
+  document.body.classList.remove("screen-blink-wrong");
+  void document.body.offsetWidth; // 리플로우 강제 재시작
+  document.body.classList.add("screen-blink-wrong");
+  setTimeout(() => {
+    document.body.classList.remove("screen-blink-wrong");
+  }, 1000);
+}
+
 // 정답 자동 전환 시간(초) 설정 관리
 function getSavedAutoNextDelay() {
   const saved = Number(localStorage.getItem(AUTO_NEXT_STORAGE_KEY));
@@ -107,23 +117,30 @@ function clearAutoNextTimers() {
   }
 }
 
-function startAutoNextTimer(seconds) {
+function startAutoNextTimer(seconds, isCorrect = true) {
   clearAutoNextTimers();
   if (!seconds || seconds <= 0) return;
 
+  const formatSec = (val) => Number.isInteger(val) ? `${val}` : val.toFixed(1);
   let remaining = seconds;
-  const countdownEl = document.getElementById("auto-next-countdown");
-  if (countdownEl) {
-    countdownEl.textContent = `${remaining}초 후 자동으로 다음 문제로 이동합니다...`;
-  }
+  const labelPrefix = isCorrect ? "자동 전환" : "오답 복습 후 자동 전환(1.5배)";
+
+  const updateCountdownUI = (sec) => {
+    const text = `${labelPrefix}: ${formatSec(sec)}초 후 다음 문제로 이동합니다...`;
+    const countdownEl = document.getElementById("auto-next-countdown");
+    const modalCountdownEl = document.getElementById("modal-auto-next-countdown");
+    if (countdownEl) countdownEl.textContent = text;
+    if (modalCountdownEl) modalCountdownEl.textContent = text;
+  };
+
+  updateCountdownUI(remaining);
 
   autoNextIntervalId = setInterval(() => {
-    remaining -= 1;
-    const el = document.getElementById("auto-next-countdown");
-    if (el && remaining > 0) {
-      el.textContent = `${remaining}초 후 자동으로 다음 문제로 이동합니다...`;
+    remaining = Math.max(0, Number((remaining - 0.5).toFixed(1)));
+    if (remaining > 0) {
+      updateCountdownUI(remaining);
     }
-  }, 1000);
+  }, 500);
 
   autoNextTimeoutId = setTimeout(() => {
     clearAutoNextTimers();
@@ -146,8 +163,8 @@ function applyTheme(theme) {
     toggleBtn.textContent = theme === "dark" ? "다크" : "라이트";
   }
 
-  if (document.getElementById("wrongRateChart") && selectedDashboardDate) {
-    renderDashboardChart(selectedDashboardDate);
+  if (document.getElementById("dailyGrowthChart")) {
+    renderDashboardChart();
   }
 }
 
@@ -326,7 +343,7 @@ function renderLogin() {
           <div class="muted-label mb-1">학습자 인증</div>
           <h2 class="h4 fw-bold mb-3">로그인</h2>
           <p class="text-secondary small mb-4">
-            과정명과 지정된 일자(4자리)를 결합한 접속 암호를 입력해 주세요.
+            접속 암호를 입력해 주세요.
           </p>
 
           <form id="login-form" onsubmit="handleLogin(event)">
@@ -416,7 +433,45 @@ function recordDailyWrongNotes(dateStr, unitId, wrongNumbers) {
 
 function getAvailableDates() {
   const store = getWrongNotesStore();
-  return Object.keys(store).sort((a, b) => b.localeCompare(a));
+  return Object.keys(store).sort((a, b) => b.localeCompare(a)); // 최신 날짜순
+}
+
+// 일자별 응시 단원 기준 총 문항 수, 정답 수, 오답 수, 정답률/오답률 계산
+function getDailySummaryStats(dateStr) {
+  const store = getWrongNotesStore();
+  const dayData = store[dateStr] || {};
+
+  let totalQuestions = 0;
+  let totalWrong = 0;
+  let testedUnits = 0;
+
+  units.forEach(unit => {
+    if (Object.prototype.hasOwnProperty.call(dayData, unit.id)) {
+      const unitTotal = (unit.questions || []).length;
+      const unitWrong = (dayData[unit.id] || []).length;
+      totalQuestions += unitTotal;
+      totalWrong += unitWrong;
+      testedUnits += 1;
+    }
+  });
+
+  const totalCorrect = Math.max(0, totalQuestions - totalWrong);
+  const correctRate = totalQuestions > 0
+    ? Number(((totalCorrect / totalQuestions) * 100).toFixed(1))
+    : 0;
+  const wrongRate = totalQuestions > 0
+    ? Number(((totalWrong / totalQuestions) * 100).toFixed(1))
+    : 0;
+
+  return {
+    date: dateStr,
+    testedUnits,
+    totalQuestions,
+    totalCorrect,
+    totalWrong,
+    correctRate,
+    wrongRate
+  };
 }
 
 function getWrongQuestionsForDate(dateStr) {
@@ -479,7 +534,7 @@ async function loadQuizData() {
   }
 }
 
-// 대시보드 및 단원 선택 화면 (옵션 영역 보이기)
+// 대시보드(일 단위 정답률·오답률 그래프 + 독립 오답 다시 풀기 카드) 및 단원 선택 화면
 function showHome() {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -499,23 +554,48 @@ function showHome() {
   const wrongQuestionsForSelected = getWrongQuestionsForDate(selectedDashboardDate);
   const store = getWrongNotesStore();
   const dayData = store[selectedDashboardDate] || {};
-  const recordedUnitsCount = Object.keys(dayData).length;
+  const selectedStats = getDailySummaryStats(selectedDashboardDate);
+  const latestDate = dates.length > 0 ? dates[0] : todayStr;
+  const latestStats = getDailySummaryStats(latestDate);
 
   const app = document.getElementById("app");
   app.innerHTML = `
+    <!-- 1. 일 단위 정답률·오답률 누적 그래프 카드 -->
+    <div class="card p-4 mb-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <div class="muted-label">일별 학습 성취도 추이</div>
+          <h2 class="h5 fw-bold mb-0">일 단위 정답률 · 오답률 그래프</h2>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge bg-success-subtle text-success fs-6">
+            최근(${latestDate}) 정답률 ${latestStats.correctRate}%
+          </span>
+        </div>
+      </div>
+
+      <div class="chart-wrapper">
+        <canvas id="dailyGrowthChart"></canvas>
+      </div>
+      <div class="text-secondary mt-2" style="font-size: 0.8rem;">
+        * 각 일자의 응시 문항을 100% 기준으로 아래는 오답률(붉은색), 위는 정답률(녹색)을 표시하며 점선으로 일자별 정답률 변화를 연결합니다.
+      </div>
+    </div>
+
+    <!-- 2. 독립 카드: 일자 선택 오답 다시 풀기 -->
     <div class="card p-4 mb-4">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
-          <div class="muted-label">오답 노트 대시보드</div>
-          <h2 class="h5 fw-bold mb-0">일별 · 단원별 오답률 현황</h2>
+          <div class="muted-label">일자별 오답 노트 복습</div>
+          <h2 class="h5 fw-bold mb-0">일자 선택 오답 다시 풀기</h2>
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
           <select
             id="dashboard-date-select"
             class="form-select form-select-sm"
-            style="width: auto; min-width: 145px;"
-            aria-label="조회 일자"
+            style="width: auto; min-width: 150px;"
+            aria-label="복습할 일자 선택"
             onchange="onChangeDashboardDate(this.value)">
             ${dates.length > 0
               ? dates.map(d => `
@@ -528,55 +608,71 @@ function showHome() {
           </select>
 
           <button
+            type="button"
             class="btn btn-danger btn-sm"
             onclick="startReviewByDate('${selectedDashboardDate}')"
             ${wrongQuestionsForSelected.length === 0 ? "disabled" : ""}>
-            오답 다시 풀기 (${wrongQuestionsForSelected.length})
+            선택 일자 오답 다시 풀기 (${wrongQuestionsForSelected.length}문항)
           </button>
         </div>
       </div>
 
-      <div class="row g-3 align-items-center">
-        <div class="col-lg-8">
-          <div class="chart-wrapper">
-            <canvas id="wrongRateChart"></canvas>
+      <!-- 선택 일자 정답률 중심 요약 배너 -->
+      <div class="row g-2 mb-3">
+        <div class="col-4">
+          <div class="sub-surface rounded-3 p-3 text-center">
+            <div class="muted-label">정답률</div>
+            <div class="h4 fw-bold text-success mb-0">${selectedStats.correctRate}%</div>
           </div>
         </div>
-        <div class="col-lg-4">
-          <div class="sub-surface rounded-4 p-3">
-            <div class="muted-label mb-2">${selectedDashboardDate} 기록 요약</div>
-            <ul class="list-group list-group-flush bg-transparent small">
-              ${units.map(unit => {
-                const total = (unit.questions || []).length;
-                const hasRecord = Object.prototype.hasOwnProperty.call(dayData, unit.id);
-                const wrongList = dayData[unit.id] || [];
-                const rate = total > 0 ? ((wrongList.length / total) * 100).toFixed(1) : "0.0";
-                return `
-                  <li class="list-group-item bg-transparent px-0 py-2 d-flex justify-content-between align-items-start">
-                    <div>
-                      <div class="fw-semibold">${unit.title}</div>
-                      <div class="text-secondary" style="font-size: 0.8rem;">
-                        ${hasRecord
-                          ? (wrongList.length > 0 ? `틀린 번호: ${wrongList.join(", ")}번` : "오답 없음 (만점)")
-                          : "미응시 (기록 없음)"}
-                      </div>
-                    </div>
-                    <span class="badge ${hasRecord ? (wrongList.length > 0 ? "bg-danger-subtle text-danger" : "bg-success-subtle text-success") : "bg-secondary-subtle text-secondary"}">
-                      ${hasRecord ? `${wrongList.length}/${total} (${rate}%)` : "-"}
-                    </span>
-                  </li>
-                `;
-              }).join("")}
-            </ul>
-            <div class="text-secondary mt-2" style="font-size: 0.78rem;">
-              * 일자별 단원 오답 기록은 하루 1회 최초 완료 시 저장되며 덮어쓰지 않습니다.
-              ${recordedUnitsCount === 0 ? "<br>* 현재 선택한 날짜에 저장된 기록이 없습니다." : ""}
-            </div>
+        <div class="col-4">
+          <div class="sub-surface rounded-3 p-3 text-center">
+            <div class="muted-label">맞힌 문항</div>
+            <div class="h4 fw-bold text-success mb-0">${selectedStats.totalCorrect} / ${selectedStats.totalQuestions}</div>
           </div>
+        </div>
+        <div class="col-4">
+          <div class="sub-surface rounded-3 p-3 text-center">
+            <div class="muted-label">오답 문항</div>
+            <div class="h4 fw-bold text-danger mb-0">${selectedStats.totalWrong}문항</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sub-surface rounded-4 p-3">
+        <div class="muted-label mb-2">${selectedDashboardDate} 단원별 정답률 및 오답 기록</div>
+        <ul class="list-group list-group-flush bg-transparent small">
+          ${units.map(unit => {
+            const total = (unit.questions || []).length;
+            const hasRecord = Object.prototype.hasOwnProperty.call(dayData, unit.id);
+            const wrongList = dayData[unit.id] || [];
+            const correctCount = Math.max(0, total - wrongList.length);
+            const correctRate = total > 0 ? ((correctCount / total) * 100).toFixed(1) : "0.0";
+            return `
+              <li class="list-group-item bg-transparent px-0 py-2 d-flex justify-content-between align-items-start">
+                <div>
+                  <div class="fw-semibold">${unit.title}</div>
+                  <div class="text-secondary" style="font-size: 0.8rem;">
+                    ${hasRecord
+                      ? (wrongList.length > 0 ? `틀린 번호: ${wrongList.join(", ")}번` : "전 문항 정답 (만점)")
+                      : "미응시 (기록 없음)"}
+                  </div>
+                </div>
+                <span class="badge ${hasRecord ? (wrongList.length === 0 ? "bg-success-subtle text-success" : "bg-primary-subtle text-primary") : "bg-secondary-subtle text-secondary"}">
+                  ${hasRecord ? `정답률 ${correctRate}% (${correctCount}/${total})` : "-"}
+                </span>
+              </li>
+            `;
+          }).join("")}
+        </ul>
+        <div class="text-secondary mt-2" style="font-size: 0.78rem;">
+          * 일자별 단원 오답 기록은 하루 1회 최초 완료 시 저장되며 덮어쓰지 않습니다.
+          ${selectedStats.testedUnits === 0 ? "<br>* 현재 선택한 날짜에 저장된 기록이 없습니다." : ""}
         </div>
       </div>
     </div>
 
+    <!-- 3. 단원별 테스트 카드 영역 -->
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
       <h2 class="h4 mb-0">단원별 테스트</h2>
       <select
@@ -606,7 +702,7 @@ function showHome() {
               <div class="d-flex justify-content-between align-items-center">
                 <span class="muted-label">${unit.id}</span>
                 ${isRecordedToday
-                  ? `<span class="badge bg-primary-subtle text-primary">오늘 오답기록 완료</span>`
+                  ? `<span class="badge bg-primary-subtle text-primary">오늘 기록 완료</span>`
                   : `<span class="badge bg-secondary-subtle text-secondary">오늘 미기록</span>`}
               </div>
               <h3 class="h5 mt-2 mb-3">${unit.title}</h3>
@@ -621,7 +717,7 @@ function showHome() {
     </div>
   `;
 
-  renderDashboardChart(selectedDashboardDate);
+  renderDashboardChart();
 }
 
 function onChangeDashboardDate(newDate) {
@@ -629,8 +725,9 @@ function onChangeDashboardDate(newDate) {
   showHome();
 }
 
-function renderDashboardChart(dateStr) {
-  const canvas = document.getElementById("wrongRateChart");
+// 일 단위 100% 누적 막대(하단 오답률 붉은색 + 상단 정답률 녹색) + 정답률 변화 점선 그래프
+function renderDashboardChart() {
+  const canvas = document.getElementById("dailyGrowthChart");
   if (!canvas) return;
 
   if (wrongRateChart) {
@@ -642,19 +739,15 @@ function renderDashboardChart(dateStr) {
   const textColor = isDark ? "#cbd3e6" : "#495057";
   const gridColor = isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.08)";
 
-  const store = getWrongNotesStore();
-  const dayData = store[dateStr] || {};
+  // 날짜를 과거 -> 최신 순으로 정렬하여 성장 추이 표시
+  const chronologicalDates = getAvailableDates().slice().reverse();
+  const displayDates = chronologicalDates.length > 0 ? chronologicalDates : [getTodayDateString()];
 
-  const labels = units.map(u => formatShortUnitTitle(u.title, 10));
+  const dailyStatsList = displayDates.map(d => getDailySummaryStats(d));
 
-  const wrongRates = units.map(u => {
-    const total = (u.questions || []).length;
-    const wrongCount = (dayData[u.id] || []).length;
-    return total > 0 ? Number(((wrongCount / total) * 100).toFixed(1)) : 0;
-  });
-
-  const wrongCounts = units.map(u => (dayData[u.id] || []).length);
-  const totalCounts = units.map(u => (u.questions || []).length);
+  const labels = dailyStatsList.map(s => s.date.slice(5)); // MM-DD 표시
+  const wrongRates = dailyStatsList.map(s => s.wrongRate);
+  const correctRates = dailyStatsList.map(s => s.correctRate);
 
   wrongRateChart = new Chart(canvas, {
     type: "bar",
@@ -662,49 +755,91 @@ function renderDashboardChart(dateStr) {
       labels,
       datasets: [
         {
+          type: "line",
+          label: "정답률 추이 (%)",
+          data: correctRates,
+          borderColor: isDark ? "#3ddc84" : "#15803d",
+          backgroundColor: isDark ? "#3ddc84" : "#15803d",
+          borderWidth: 2.5,
+          borderDash: [6, 4],
+          pointRadius: 5,
+          pointHoverRadius: 7,
+          pointBackgroundColor: isDark ? "#6ee7b7" : "#16a34a",
+          pointBorderColor: isDark ? "#1c2230" : "#ffffff",
+          pointBorderWidth: 2,
+          tension: 0.25,
+          fill: false,
+          stack: "trend-line",
+          order: 0
+        },
+        {
+          type: "bar",
           label: "오답률 (%)",
           data: wrongRates,
-          backgroundColor: isDark ? "rgba(240, 84, 100, 0.82)" : "rgba(220, 53, 69, 0.78)",
-          borderColor: isDark ? "rgba(240, 84, 100, 1)" : "rgba(220, 53, 69, 1)",
+          backgroundColor: isDark ? "rgba(239, 68, 68, 0.82)" : "rgba(220, 53, 69, 0.82)",
+          borderColor: isDark ? "rgba(239, 68, 68, 1)" : "rgba(220, 53, 69, 1)",
           borderWidth: 1,
-          borderRadius: 6,
-          maxBarThickness: 44
+          borderRadius: { bottomLeft: 6, bottomRight: 6 },
+          maxBarThickness: 46,
+          stack: "daily-100",
+          order: 1
+        },
+        {
+          type: "bar",
+          label: "정답률 (%)",
+          data: correctRates,
+          backgroundColor: isDark ? "rgba(34, 197, 94, 0.82)" : "rgba(25, 135, 84, 0.82)",
+          borderColor: isDark ? "rgba(34, 197, 94, 1)" : "rgba(25, 135, 84, 1)",
+          borderWidth: 1,
+          borderRadius: { topLeft: 6, topRight: 6 },
+          maxBarThickness: 46,
+          stack: "daily-100",
+          order: 1
         }
       ]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      interaction: {
+        mode: "index",
+        intersect: false
+      },
       plugins: {
         legend: {
           display: true,
           position: "top",
           labels: {
-            color: textColor
+            color: textColor,
+            usePointStyle: true
           }
         },
         tooltip: {
           callbacks: {
             title: (items) => {
               const idx = items[0].dataIndex;
-              return units[idx].title;
+              return `${dailyStatsList[idx].date} 학습 결과`;
             },
             label: (ctx) => {
               const idx = ctx.dataIndex;
-              const wCount = wrongCounts[idx];
-              const tCount = totalCounts[idx];
-              const rate = wrongRates[idx];
-              const hasRecord = Object.prototype.hasOwnProperty.call(dayData, units[idx].id);
-              if (!hasRecord) {
-                return " 해당 일자 기록 없음";
+              const stat = dailyStatsList[idx];
+              if (stat.totalQuestions === 0) {
+                return " 기록된 응시 내역 없음";
               }
-              return ` 오답률: ${rate}% (틀린 문항: ${wCount} / 전체 ${tCount}문항)`;
+              if (ctx.dataset.type === "line") {
+                return ` 정답률 변화선: ${stat.correctRate}%`;
+              }
+              if (ctx.dataset.label === "오답률 (%)") {
+                return ` 오답률 (하단): ${stat.wrongRate}% (${stat.totalWrong} / ${stat.totalQuestions}문항)`;
+              }
+              return ` 정답률 (상단): ${stat.correctRate}% (${stat.totalCorrect} / ${stat.totalQuestions}문항)`;
             }
           }
         }
       },
       scales: {
         x: {
+          stacked: true,
           ticks: {
             color: textColor
           },
@@ -713,6 +848,7 @@ function renderDashboardChart(dateStr) {
           }
         },
         y: {
+          stacked: true,
           beginAtZero: true,
           max: 100,
           ticks: {
@@ -724,7 +860,7 @@ function renderDashboardChart(dateStr) {
           },
           title: {
             display: true,
-            text: "단원 전체 문항 대비 오답률 (%)",
+            text: "일별 정답률 · 오답률 구성 (%)",
             color: textColor
           }
         }
@@ -783,9 +919,10 @@ function searchWithGoogleAI() {
   if (autoNextTimeoutId !== null) {
     clearAutoNextTimers();
     const countdownEl = document.getElementById("auto-next-countdown");
-    if (countdownEl) {
-      countdownEl.textContent = "추가 정보 검색으로 인해 자동 전환이 일시 정지되었습니다.";
-    }
+    const modalCountdownEl = document.getElementById("modal-auto-next-countdown");
+    const pausedMsg = "추가 정보 검색으로 인해 자동 전환이 일시 정지되었습니다.";
+    if (countdownEl) countdownEl.textContent = pausedMsg;
+    if (modalCountdownEl) modalCountdownEl.textContent = pausedMsg;
   }
 
   const choicesText = (q.choices || [])
@@ -838,19 +975,29 @@ function renderQuestion() {
 
       <h3 class="h5 mb-4">${q.question}</h3>
 
-      <div class="d-grid gap-2" id="choices-container">
-        ${q.choices.map((choice, index) => `
-          <button type="button"
-            class="btn btn-outline-secondary choice-btn"
-            id="q-${q.id}-choice-${index}"
-            data-choice-index="${index}"
-            onclick="selectChoice(${index})">
-            <strong class="me-2">${index + 1}.</strong>${choice}
-          </button>
-        `).join("")}
-      </div>
+      <!-- 보기 영역 및 해설 모달 컨테이너 -->
+      <div class="choices-stage" id="choices-stage">
+        <div class="d-grid gap-2" id="choices-container">
+          ${q.choices.map((choice, index) => `
+            <button type="button"
+              class="btn btn-outline-secondary choice-btn"
+              id="q-${q.id}-choice-${index}"
+              data-choice-index="${index}"
+              onclick="selectChoice(${index})">
+              <strong class="me-2">${index + 1}.</strong>${choice}
+            </button>
+          `).join("")}
+        </div>
 
-      <div id="feedback" class="mt-4"></div>
+        <!-- 보기 선택 시 보기 영역 위에 뜨는 해설 모달 팝업 (터치/클릭 시 다음 문제 이동) -->
+        <div
+          id="choice-explanation-modal"
+          class="choice-explanation-modal d-none"
+          role="dialog"
+          aria-modal="true"
+          onclick="nextQuestion()">
+        </div>
+      </div>
 
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4">
         <div id="auto-next-countdown" class="small text-primary fw-semibold"></div>
@@ -903,27 +1050,52 @@ function selectChoice(choiceIndex) {
   } else {
     sessionWrong++;
     sessionWrongNumbers.push(q.number);
+    // 틀린 경우 화면 3회 블링크 효과
+    triggerWrongBlinkEffect();
   }
 
-  document.getElementById("feedback").innerHTML = `
-    <div class="alert ${isCorrect ? "alert-success" : "alert-danger"}">
-      <strong>${isCorrect ? "정답입니다!" : "오답입니다."}</strong>
-      ${isCorrect ? "" : ` 정답은 ${q.answer + 1}번입니다.`}
-    </div>
-    <div class="explanation p-3">
-      <strong>추가 설명</strong>
-      <div class="mt-1">${q.explanation || "등록된 설명이 없습니다."}</div>
-    </div>
-  `;
+  // 보기 영역 위에 해설 모달 팝업 표시 (터치/클릭 시 nextQuestion 호출)
+  const modalEl = document.getElementById("choice-explanation-modal");
+  if (modalEl) {
+    const titleText = isCorrect
+      ? "정답입니다! 훌륭해요, 정확히 맞히셨습니다."
+      : "틀렸어요.. 핵심 내용을 다시 확인해 보세요.";
+    const subAnswerText = isCorrect
+      ? `선택한 ${q.answer + 1}번 보기가 정답입니다.`
+      : `정답은 ${q.answer + 1}번 (${q.choices[q.answer]})입니다.`;
+
+    modalEl.innerHTML = `
+      <div class="choice-explanation-dialog ${isCorrect ? "is-correct" : "is-incorrect"}">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="badge ${isCorrect ? "bg-success" : "bg-danger"} fs-6">
+            ${isCorrect ? "정답" : "오답"}
+          </span>
+          <span class="small text-secondary">화면을 터치하면 다음으로 이동합니다</span>
+        </div>
+
+        <h4 class="h6 fw-bold ${isCorrect ? "text-success" : "text-danger"} mb-1">
+          ${titleText}
+        </h4>
+        <div class="small fw-semibold mb-3">${subAnswerText}</div>
+
+        <div class="explanation p-3 small">
+          <strong>해설</strong>
+          <div class="mt-1">${q.explanation || "등록된 설명이 없습니다."}</div>
+        </div>
+
+        <div id="modal-auto-next-countdown" class="small text-primary fw-semibold mt-3 text-center"></div>
+      </div>
+    `;
+    modalEl.classList.remove("d-none");
+  }
 
   document.getElementById("next-button").disabled = false;
 
-  // 문제를 맞힌 경우 헤더에서 선택한 시간(초) 후 자동 전환
-  if (isCorrect) {
-    const autoDelay = getSavedAutoNextDelay();
-    if (autoDelay > 0) {
-      startAutoNextTimer(autoDelay);
-    }
+  // 자동 전환 시간 설정 시: 정답은 설정 시간, 오답은 1.5배 시간 후 자동 전환
+  const autoDelay = getSavedAutoNextDelay();
+  if (autoDelay > 0) {
+    const appliedDelay = isCorrect ? autoDelay : Number((autoDelay * 1.5).toFixed(1));
+    startAutoNextTimer(appliedDelay, isCorrect);
   }
 }
 
@@ -947,13 +1119,16 @@ function renderResult() {
     const saved = recordDailyWrongNotes(todayStr, activeUnitId, sessionWrongNumbers);
     selectedDashboardDate = todayStr;
     if (saved) {
-      saveStatusMessage = `${todayStr} 기준 오답 기록(단원 및 틀린 문제 번호)이 저장되었습니다.`;
+      saveStatusMessage = `${todayStr} 기준 학습 기록(정답률 및 오답 번호)이 저장되었습니다.`;
     } else {
-      saveStatusMessage = `${todayStr}에 이미 해당 단원의 오답 기록이 존재하여 기존 기록을 유지했습니다(덮어쓰기 방지).`;
+      saveStatusMessage = `${todayStr}에 이미 해당 단원의 기록이 존재하여 기존 기록을 유지했습니다(덮어쓰기 방지).`;
     }
   } else if (mode === "review") {
     saveStatusMessage = `${activeReviewDate} 일자의 오답 복습을 완료했습니다. (기존 일자별 기록은 보존됩니다.)`;
   }
+
+  const totalCount = sessionCorrect + sessionWrong;
+  const correctRate = totalCount > 0 ? ((sessionCorrect / totalCount) * 100).toFixed(1) : "0.0";
 
   document.getElementById("app").innerHTML = `
     <div class="card p-4 p-md-5 text-center">
@@ -967,6 +1142,12 @@ function renderResult() {
       <div class="row g-3 justify-content-center my-3">
         <div class="col-6 col-md-3">
           <div class="sub-surface rounded-3 p-3">
+            <div class="muted-label">정답률</div>
+            <div class="h3 mb-0 text-success">${correctRate}%</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="sub-surface rounded-3 p-3">
             <div class="muted-label">정답</div>
             <div class="h3 mb-0 text-success">${sessionCorrect}</div>
           </div>
@@ -977,9 +1158,9 @@ function renderResult() {
             <div class="h3 mb-0 text-danger">${sessionWrong}</div>
           </div>
         </div>
-        <div class="col-12 col-md-4">
+        <div class="col-6 col-md-3">
           <div class="sub-surface rounded-3 p-3">
-            <div class="muted-label">이번 회차 틀린 번호</div>
+            <div class="muted-label">틀린 번호</div>
             <div class="h6 mb-0 mt-1">
               ${sessionWrongNumbers.length > 0 ? sessionWrongNumbers.join(", ") + "번" : "없음"}
             </div>
