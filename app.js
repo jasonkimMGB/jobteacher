@@ -6,19 +6,30 @@ const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
 // 접속 암호의 SHA-256 해시값 (원문 비노출)
 const EXPECTED_PASSWORD_HASH = "e8251fc4f213a10f4cbacd2d2221f48a4160fdf10019ffae0b7b4f26a978d264";
 
-const ICON_HIDE_OPTIONS = `
-  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
-    <path d="M13.359 11.238C15.06 9.72 16 8 16 8s-3-5.5-8-5.5a7 7 0 0 0-2.79.588l.77.771A6 6 0 0 1 8 3.5c2.12 0 3.879 1.168 5.168 2.457A13 13 0 0 1 14.828 8q-.086.13-.195.288c-.335.48-.83 1.12-1.465 1.755q-.247.248-.517.486z"/>
-    <path d="M11.297 9.176a3.5 3.5 0 0 0-4.474-4.474l.823.823a2.5 2.5 0 0 1 2.829 2.829zm-2.943 1.299.822.822a3.5 3.5 0 0 1-4.474-4.474l.823.823a2.5 2.5 0 0 0 2.829 2.829"/>
-    <path d="M3.35 5.47q-.27.24-.518.487A13 13 0 0 0 1.172 8l.195.288c.335.48.83 1.12 1.465 1.755C4.121 11.332 5.881 12.5 8 12.5c.716 0 1.39-.133 2.02-.36l.77.772A7 7 0 0 1 8 13.5C3 13.5 0 8 0 8s.939-1.721 2.641-3.238l.708.709zm10.296 8.884-12-12 .708-.708 12 12z"/>
-  </svg>
-`;
+const ICON_HIDE_OPTIONS = "🔼";
+const ICON_SHOW_OPTIONS = "🔽";
 
-const ICON_SHOW_OPTIONS = `
-  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
-    <path d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.464 1.464 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.686.705-1.987 1.987l.169.311c.446.82.023 1.841-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1a1.464 1.464 0 0 1 .872 2.105l-.17.31c-.698 1.283.705 2.686 1.987 1.987l.311-.169a1.464 1.464 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.464 1.464 0 0 1 2.105-.872l.31.17c1.283.698 2.686-.705 1.987-1.987l-.169-.311a1.464 1.464 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.464 1.464 0 0 1-.872-2.105l.17-.31c.698-1.283-.705-2.686-1.987-1.987l-.311.169a1.464 1.464 0 0 1-2.105-.872zM8 10.93a2.929 2.929 0 1 1 0-5.86 2.929 2.929 0 0 1 0 5.858z"/>
-  </svg>
-`;
+// 상단 옵션 영역 보이기/숨기기 상태 및 아이콘/문구 제어
+function setHeaderOptionsExpanded(expanded) {
+  isHeaderOptionsExpanded = Boolean(expanded);
+  const panelEl = document.getElementById("header-options-panel");
+  const toggleBtn = document.getElementById("header-options-toggle");
+  const iconEl = document.getElementById("header-options-toggle-icon");
+  const labelEl = document.getElementById("header-options-toggle-label");
+
+  if (panelEl) {
+    panelEl.classList.toggle("d-none", !isHeaderOptionsExpanded);
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", String(isHeaderOptionsExpanded));
+  }
+  if (iconEl) {
+    iconEl.textContent = isHeaderOptionsExpanded ? ICON_HIDE_OPTIONS : ICON_SHOW_OPTIONS;
+  }
+  if (labelEl) {
+    labelEl.textContent = isHeaderOptionsExpanded ? "옵션 숨기기" : "옵션 보이기";
+  }
+}
 
 let units = [];
 let questions = [];
@@ -81,7 +92,7 @@ function clearActiveFocus() {
 // 오답 시 화면 3회 블링크 효과
 function triggerWrongBlinkEffect() {
   document.body.classList.remove("screen-blink-wrong");
-  void document.body.offsetWidth; // 리플로우 강제 재시작
+  void document.body.offsetWidth;
   document.body.classList.add("screen-blink-wrong");
   setTimeout(() => {
     document.body.classList.remove("screen-blink-wrong");
@@ -534,7 +545,7 @@ async function loadQuizData() {
   }
 }
 
-// 대시보드(일 단위 정답률·오답률 그래프 + 독립 오답 다시 풀기 카드) 및 단원 선택 화면
+// 대시보드 화면 (일 단위 그래프 카드 + 오답 다시 풀기 및 단원별 테스트 통합 카드)
 function showHome() {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -554,6 +565,7 @@ function showHome() {
   const wrongQuestionsForSelected = getWrongQuestionsForDate(selectedDashboardDate);
   const store = getWrongNotesStore();
   const dayData = store[selectedDashboardDate] || {};
+  const todayStore = store[todayStr] || {};
   const selectedStats = getDailySummaryStats(selectedDashboardDate);
   const latestDate = dates.length > 0 ? dates[0] : todayStr;
   const latestStats = getDailySummaryStats(latestDate);
@@ -582,12 +594,12 @@ function showHome() {
       </div>
     </div>
 
-    <!-- 2. 독립 카드: 일자 선택 오답 다시 풀기 -->
-    <div class="card p-4 mb-4">
+    <!-- 2. 통합 카드: 일자 선택 오답 다시 풀기 + 단원별 오답 기록 및 테스트 -->
+    <div class="card p-4">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
-          <div class="muted-label">일자별 오답 노트 복습</div>
-          <h2 class="h5 fw-bold mb-0">일자 선택 오답 다시 풀기</h2>
+          <div class="muted-label">단원별 학습 · 일자별 오답 노트</div>
+          <h2 class="h5 fw-bold mb-0">단원별 테스트 및 오답 다시 풀기</h2>
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -595,7 +607,7 @@ function showHome() {
             id="dashboard-date-select"
             class="form-select form-select-sm"
             style="width: auto; min-width: 150px;"
-            aria-label="복습할 일자 선택"
+            aria-label="조회 및 복습할 일자 선택"
             onchange="onChangeDashboardDate(this.value)">
             ${dates.length > 0
               ? dates.map(d => `
@@ -612,7 +624,7 @@ function showHome() {
             class="btn btn-danger btn-sm"
             onclick="startReviewByDate('${selectedDashboardDate}')"
             ${wrongQuestionsForSelected.length === 0 ? "disabled" : ""}>
-            선택 일자 오답 다시 풀기 (${wrongQuestionsForSelected.length}문항)
+            오답 다시 풀기 (${wrongQuestionsForSelected.length}문항)
           </button>
         </div>
       </div>
@@ -639,28 +651,45 @@ function showHome() {
         </div>
       </div>
 
+      <!-- 단원별 오답 기록 + 테스트 실행 통합 리스트 -->
       <div class="sub-surface rounded-4 p-3">
-        <div class="muted-label mb-2">${selectedDashboardDate} 단원별 정답률 및 오답 기록</div>
+        <div class="muted-label mb-2">${selectedDashboardDate} 단원별 기록 및 테스트</div>
         <ul class="list-group list-group-flush bg-transparent small">
-          ${units.map(unit => {
+          ${units.map((unit, idx) => {
             const total = (unit.questions || []).length;
             const hasRecord = Object.prototype.hasOwnProperty.call(dayData, unit.id);
+            const isRecordedToday = Object.prototype.hasOwnProperty.call(todayStore, unit.id);
             const wrongList = dayData[unit.id] || [];
             const correctCount = Math.max(0, total - wrongList.length);
             const correctRate = total > 0 ? ((correctCount / total) * 100).toFixed(1) : "0.0";
             return `
-              <li class="list-group-item bg-transparent px-0 py-2 d-flex justify-content-between align-items-start">
-                <div>
-                  <div class="fw-semibold">${unit.title}</div>
-                  <div class="text-secondary" style="font-size: 0.8rem;">
+              <li class="list-group-item bg-transparent px-0 py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="me-auto">
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="fw-semibold">${idx + 1}. ${unit.title}</span>
+                    <span class="text-secondary" style="font-size: 0.78rem;">(${total}문항)</span>
+                    ${isRecordedToday
+                      ? `<span class="badge bg-primary-subtle text-primary" style="font-size: 0.7rem;">오늘 기록완료</span>`
+                      : ""}
+                  </div>
+                  <div class="text-secondary mt-1" style="font-size: 0.8rem;">
                     ${hasRecord
                       ? (wrongList.length > 0 ? `틀린 번호: ${wrongList.join(", ")}번` : "전 문항 정답 (만점)")
                       : "미응시 (기록 없음)"}
                   </div>
                 </div>
-                <span class="badge ${hasRecord ? (wrongList.length === 0 ? "bg-success-subtle text-success" : "bg-primary-subtle text-primary") : "bg-secondary-subtle text-secondary"}">
-                  ${hasRecord ? `정답률 ${correctRate}% (${correctCount}/${total})` : "-"}
-                </span>
+
+                <div class="d-flex align-items-center gap-2">
+                  <span class="badge ${hasRecord ? (wrongList.length === 0 ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger") : "bg-secondary-subtle text-secondary"}">
+                    ${hasRecord ? `정답률 ${correctRate}% (${correctCount}/${total})` : "미응시"}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-outline-primary btn-sm text-nowrap"
+                    onclick="startUnit('${unit.id}')">
+                    테스트
+                  </button>
+                </div>
               </li>
             `;
           }).join("")}
@@ -670,50 +699,6 @@ function showHome() {
           ${selectedStats.testedUnits === 0 ? "<br>* 현재 선택한 날짜에 저장된 기록이 없습니다." : ""}
         </div>
       </div>
-    </div>
-
-    <!-- 3. 단원별 테스트 카드 영역 -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-      <h2 class="h4 mb-0">단원별 테스트</h2>
-      <select
-        id="body-unit-select"
-        class="form-select form-select-sm"
-        style="width: auto;"
-        aria-label="단원 바로 선택"
-        onchange="if (this.value) startUnit(this.value)">
-        <option value="">단원 바로 이동</option>
-        ${units.map((unit, idx) => `
-          <option value="${unit.id}">
-            ${idx + 1}. ${formatShortUnitTitle(unit.title, 10)}
-          </option>
-        `).join("")}
-      </select>
-    </div>
-
-    <div class="row g-3">
-      ${units.map(unit => {
-        const count = (unit.questions || []).length;
-        const todayStore = store[todayStr] || {};
-        const isRecordedToday = Object.prototype.hasOwnProperty.call(todayStore, unit.id);
-        return `
-          <div class="col-md-6 col-lg-4">
-            <div class="card unit-card p-4 h-100"
-              onclick="startUnit('${unit.id}')">
-              <div class="d-flex justify-content-between align-items-center">
-                <span class="muted-label">${unit.id}</span>
-                ${isRecordedToday
-                  ? `<span class="badge bg-primary-subtle text-primary">오늘 기록 완료</span>`
-                  : `<span class="badge bg-secondary-subtle text-secondary">오늘 미기록</span>`}
-              </div>
-              <h3 class="h5 mt-2 mb-3">${unit.title}</h3>
-              <div class="d-flex justify-content-between align-items-center mt-auto">
-                <span class="text-secondary">${count}문항</span>
-                <span class="btn btn-outline-primary btn-sm">테스트 시작</span>
-              </div>
-            </div>
-          </div>
-        `;
-      }).join("")}
     </div>
   `;
 
@@ -739,13 +724,12 @@ function renderDashboardChart() {
   const textColor = isDark ? "#cbd3e6" : "#495057";
   const gridColor = isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.08)";
 
-  // 날짜를 과거 -> 최신 순으로 정렬하여 성장 추이 표시
   const chronologicalDates = getAvailableDates().slice().reverse();
   const displayDates = chronologicalDates.length > 0 ? chronologicalDates : [getTodayDateString()];
 
   const dailyStatsList = displayDates.map(d => getDailySummaryStats(d));
 
-  const labels = dailyStatsList.map(s => s.date.slice(5)); // MM-DD 표시
+  const labels = dailyStatsList.map(s => s.date.slice(5));
   const wrongRates = dailyStatsList.map(s => s.wrongRate);
   const correctRates = dailyStatsList.map(s => s.correctRate);
 
@@ -944,7 +928,6 @@ function renderQuestion() {
     return;
   }
 
-  // 상태 완전 초기화
   selectedChoice = null;
   const q = currentQuestions[currentIndex];
   const progress = Math.round((currentIndex / currentQuestions.length) * 100);
@@ -1019,7 +1002,6 @@ function renderQuestion() {
     </div>
   `;
 
-  // 렌더링 직후 모든 보기 버튼의 선택/활성 상태 명시적 초기화
   document.querySelectorAll(".choice-btn").forEach(btn => {
     btn.disabled = false;
     btn.classList.remove("correct", "incorrect", "active", "focus");
@@ -1050,11 +1032,9 @@ function selectChoice(choiceIndex) {
   } else {
     sessionWrong++;
     sessionWrongNumbers.push(q.number);
-    // 틀린 경우 화면 3회 블링크 효과
     triggerWrongBlinkEffect();
   }
 
-  // 보기 영역 위에 해설 모달 팝업 표시 (터치/클릭 시 nextQuestion 호출)
   const modalEl = document.getElementById("choice-explanation-modal");
   if (modalEl) {
     const titleText = isCorrect
@@ -1091,7 +1071,6 @@ function selectChoice(choiceIndex) {
 
   document.getElementById("next-button").disabled = false;
 
-  // 자동 전환 시간 설정 시: 정답은 설정 시간, 오답은 1.5배 시간 후 자동 전환
   const autoDelay = getSavedAutoNextDelay();
   if (autoDelay > 0) {
     const appliedDelay = isCorrect ? autoDelay : Number((autoDelay * 1.5).toFixed(1));
