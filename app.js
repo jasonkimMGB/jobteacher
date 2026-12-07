@@ -6,30 +6,8 @@ const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
 // 접속 암호의 SHA-256 해시값 (원문 비노출)
 const EXPECTED_PASSWORD_HASH = "e8251fc4f213a10f4cbacd2d2221f48a4160fdf10019ffae0b7b4f26a978d264";
 
-const ICON_HIDE_OPTIONS = "🔼";
-const ICON_SHOW_OPTIONS = "🔽";
-
-// 상단 옵션 영역 보이기/숨기기 상태 및 아이콘/문구 제어
-function setHeaderOptionsExpanded(expanded) {
-  isHeaderOptionsExpanded = Boolean(expanded);
-  const panelEl = document.getElementById("header-options-panel");
-  const toggleBtn = document.getElementById("header-options-toggle");
-  const iconEl = document.getElementById("header-options-toggle-icon");
-  const labelEl = document.getElementById("header-options-toggle-label");
-
-  if (panelEl) {
-    panelEl.classList.toggle("d-none", !isHeaderOptionsExpanded);
-  }
-  if (toggleBtn) {
-    toggleBtn.setAttribute("aria-expanded", String(isHeaderOptionsExpanded));
-  }
-  if (iconEl) {
-    iconEl.textContent = isHeaderOptionsExpanded ? ICON_HIDE_OPTIONS : ICON_SHOW_OPTIONS;
-  }
-  if (labelEl) {
-    labelEl.textContent = isHeaderOptionsExpanded ? "옵션 숨기기" : "옵션 보이기";
-  }
-}
+const ICON_HIDE_OPTIONS = "▲";
+const ICON_SHOW_OPTIONS = "▼";
 
 let units = [];
 let questions = [];
@@ -47,6 +25,7 @@ let wrongRateChart = null;
 let isLoggedInState = false;
 let autoNextTimeoutId = null;
 let autoNextIntervalId = null;
+let isAutoNextPaused = false;
 let isHeaderOptionsExpanded = true;
 
 // 단원명 앞 10자까지만 간략 표시
@@ -70,7 +49,7 @@ function setHeaderOptionsExpanded(expanded) {
     toggleBtn.setAttribute("aria-expanded", String(isHeaderOptionsExpanded));
   }
   if (iconEl) {
-    iconEl.innerHTML = isHeaderOptionsExpanded ? ICON_HIDE_OPTIONS : ICON_SHOW_OPTIONS;
+    iconEl.textContent = isHeaderOptionsExpanded ? ICON_HIDE_OPTIONS : ICON_SHOW_OPTIONS;
   }
   if (labelEl) {
     labelEl.textContent = isHeaderOptionsExpanded ? "옵션 숨기기" : "옵션 보이기";
@@ -126,11 +105,40 @@ function clearAutoNextTimers() {
     clearInterval(autoNextIntervalId);
     autoNextIntervalId = null;
   }
+  isAutoNextPaused = false;
+}
+
+function pauseAutoNextTimer(reasonText = "자동 전환 일시 중지됨 (다시 터치 또는 다음 버튼으로 이동)") {
+  if (autoNextTimeoutId === null && autoNextIntervalId === null) return false;
+
+  clearAutoNextTimers();
+  isAutoNextPaused = true;
+
+  const countdownEl = document.getElementById("auto-next-countdown");
+  const modalCountdownEl = document.getElementById("modal-auto-next-countdown");
+  const modalHintEl = document.getElementById("modal-touch-hint");
+
+  if (countdownEl) {
+    countdownEl.className = "small text-warning fw-semibold text-center mt-3";
+    countdownEl.style.letterSpacing = "normal";
+    countdownEl.textContent = reasonText;
+  }
+  if (modalCountdownEl) {
+    modalCountdownEl.className = "small text-warning fw-semibold mt-3 text-center";
+    modalCountdownEl.style.letterSpacing = "normal";
+    modalCountdownEl.textContent = reasonText;
+  }
+  if (modalHintEl) {
+    modalHintEl.textContent = "다시 터치하면 다음 문제로 이동합니다";
+  }
+  return true;
 }
 
 function startAutoNextTimer(seconds, isCorrect = true) {
   clearAutoNextTimers();
   if (!seconds || seconds <= 0) return;
+
+  isAutoNextPaused = false;
 
   // 전체 대기 시간(초)에 비례해 최대 8개의 큰 점(●)으로 차분하게 표시
   const totalDots = Math.min(8, Math.max(3, Math.round(seconds * 2)));
@@ -143,7 +151,7 @@ function startAutoNextTimer(seconds, isCorrect = true) {
     const modalCountdownEl = document.getElementById("modal-auto-next-countdown");
 
     if (countdownEl) {
-      countdownEl.className = "small text-primary text-center w-100";
+      countdownEl.className = "small text-primary text-center mt-3";
       countdownEl.style.letterSpacing = "0.25em";
       countdownEl.textContent = dotsText;
     }
@@ -167,6 +175,32 @@ function startAutoNextTimer(seconds, isCorrect = true) {
     clearAutoNextTimers();
     nextQuestion();
   }, seconds * 1000);
+}
+
+// 자동 전환 작동 중 화면 터치 시 일시 중지 (버튼/입력창/옵션 컨트롤 제외)
+function handleScreenTouchPause(event) {
+  if (selectedChoice === null) return;
+  if (autoNextTimeoutId === null && autoNextIntervalId === null) return;
+
+  if (event.target.closest("#choice-explanation-modal")) return;
+  if (event.target.closest("#next-button, #google-ai-search-btn, header, button, select, input")) return;
+
+  pauseAutoNextTimer();
+}
+
+document.addEventListener("pointerdown", handleScreenTouchPause);
+
+// 해설 모달 터치 시: 자동 전환 작동 중이면 1차 터치로 일시 중지, 중지 상태(또는 자동OFF)면 다음 문제 이동
+function onModalTouch(event) {
+  if (event) event.stopPropagation();
+  if (selectedChoice === null) return;
+
+  if (autoNextTimeoutId !== null || autoNextIntervalId !== null) {
+    pauseAutoNextTimer();
+    return;
+  }
+
+  nextQuestion();
 }
 
 // 테마(라이트/다크) 초기화 및 전환 - 버튼에 현재 상태 표시
@@ -600,7 +634,7 @@ function showHome() {
         <canvas id="dailyGrowthChart"></canvas>
       </div>
       <div class="text-secondary mt-2" style="font-size: 0.8rem;">
-        * 각 일자의 응시 문항을 100% 기준으로 아래는 오답률(붉은색), 위는 정답률(녹색)을 표시하며 점선으로 일자별 정답률 변화를 연결합니다.
+        * 각 일자의 응시 문항을 100% 기준으로 아래는 오답률(붉은색), 위는 정답률(녹색)을 표시하며 점선으로 일자별 정답률·오답률 변화를 연결합니다.
       </div>
     </div>
 
@@ -671,13 +705,14 @@ function showHome() {
             const isRecordedToday = Object.prototype.hasOwnProperty.call(todayStore, unit.id);
             const wrongList = dayData[unit.id] || [];
             const correctCount = Math.max(0, total - wrongList.length);
-            const correctRate = total > 0 ? ((correctCount / total) * 100).toFixed(1) : "0.0";
+            const correctRate = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+            const wrongRate = total > 0 ? 100 - correctRate : 0;
+
             return `
               <li class="list-group-item bg-transparent px-0 py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="me-auto">
                   <div class="d-flex flex-wrap align-items-center gap-2">
                     <span class="fw-semibold">${idx + 1}. ${unit.title}</span>
-                    <span class="text-secondary" style="font-size: 0.78rem;">(${total}문항)</span>
                     ${isRecordedToday
                       ? `<span class="badge bg-primary-subtle text-primary" style="font-size: 0.7rem;">오늘 기록완료</span>`
                       : ""}
@@ -690,9 +725,13 @@ function showHome() {
                 </div>
 
                 <div class="d-flex align-items-center gap-2">
-                  <span class="badge ${hasRecord ? (wrongList.length === 0 ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger") : "bg-secondary-subtle text-secondary"}">
-                    ${hasRecord ? `정답률 ${correctRate}% (${correctCount}/${total})` : "미응시"}
-                  </span>
+                  ${hasRecord
+                    ? `<span class="fw-semibold text-nowrap">
+                        <span class="text-primary">정답 ${correctRate}%</span>
+                        <span class="text-secondary mx-1">/</span>
+                        <span class="text-danger">오답 ${wrongRate}%</span>
+                      </span>`
+                    : `<span class="text-secondary small">미응시</span>`}
                   <button
                     type="button"
                     class="btn btn-outline-primary btn-sm text-nowrap"
@@ -720,7 +759,7 @@ function onChangeDashboardDate(newDate) {
   showHome();
 }
 
-// 일 단위 100% 누적 막대(하단 오답률 붉은색 + 상단 정답률 녹색) + 정답률 변화 점선 그래프
+// 일 단위 100% 누적 막대(하단 오답률 붉은색 + 상단 정답률 녹색) + 정답률·오답률 변화 점선 그래프
 function renderDashboardChart() {
   const canvas = document.getElementById("dailyGrowthChart");
   if (!canvas) return;
@@ -763,14 +802,32 @@ function renderDashboardChart() {
           pointBorderWidth: 2,
           tension: 0.25,
           fill: false,
-          stack: "trend-line",
+          stack: "trend-line-correct",
+          order: 0
+        },
+        {
+          type: "line",
+          label: "오답률 추이 (%)",
+          data: wrongRates,
+          borderColor: isDark ? "#f87171" : "#dc2626",
+          backgroundColor: isDark ? "#f87171" : "#dc2626",
+          borderWidth: 2.5,
+          borderDash: [6, 4],
+          pointRadius: 5,
+          pointHoverRadius: 7,
+          pointBackgroundColor: isDark ? "#fca5a5" : "#ef4444",
+          pointBorderColor: isDark ? "#1c2230" : "#ffffff",
+          pointBorderWidth: 2,
+          tension: 0.25,
+          fill: false,
+          stack: "trend-line-wrong",
           order: 0
         },
         {
           type: "bar",
           label: "오답률 (%)",
           data: wrongRates,
-          backgroundColor: isDark ? "rgba(239, 68, 68, 0.82)" : "rgba(220, 53, 69, 0.82)",
+          backgroundColor: isDark ? "rgba(239, 68, 68, 0.72)" : "rgba(220, 53, 69, 0.72)",
           borderColor: isDark ? "rgba(239, 68, 68, 1)" : "rgba(220, 53, 69, 1)",
           borderWidth: 1,
           borderRadius: { bottomLeft: 6, bottomRight: 6 },
@@ -782,7 +839,7 @@ function renderDashboardChart() {
           type: "bar",
           label: "정답률 (%)",
           data: correctRates,
-          backgroundColor: isDark ? "rgba(34, 197, 94, 0.82)" : "rgba(25, 135, 84, 0.82)",
+          backgroundColor: isDark ? "rgba(34, 197, 94, 0.72)" : "rgba(25, 135, 84, 0.72)",
           borderColor: isDark ? "rgba(34, 197, 94, 1)" : "rgba(25, 135, 84, 1)",
           borderWidth: 1,
           borderRadius: { topLeft: 6, topRight: 6 },
@@ -820,8 +877,11 @@ function renderDashboardChart() {
               if (stat.totalQuestions === 0) {
                 return " 기록된 응시 내역 없음";
               }
-              if (ctx.dataset.type === "line") {
+              if (ctx.dataset.label === "정답률 추이 (%)") {
                 return ` 정답률 변화선: ${stat.correctRate}%`;
+              }
+              if (ctx.dataset.label === "오답률 추이 (%)") {
+                return ` 오답률 변화선: ${stat.wrongRate}%`;
               }
               if (ctx.dataset.label === "오답률 (%)") {
                 return ` 오답률 (하단): ${stat.wrongRate}% (${stat.totalWrong} / ${stat.totalQuestions}문항)`;
@@ -910,18 +970,8 @@ function searchWithGoogleAI() {
   const q = currentQuestions[currentIndex];
   if (!q) return;
 
-  if (autoNextTimeoutId !== null) {
-    clearAutoNextTimers();
-    const countdownEl = document.getElementById("auto-next-countdown");
-    const modalCountdownEl = document.getElementById("modal-auto-next-countdown");
-    if (countdownEl) {
-      countdownEl.style.letterSpacing = "normal";
-      countdownEl.textContent = "자동 전환 일시 정지됨";
-    }
-    if (modalCountdownEl) {
-      modalCountdownEl.style.letterSpacing = "normal";
-      modalCountdownEl.textContent = "자동 전환 일시 정지됨";
-    }
+  if (autoNextTimeoutId !== null || autoNextIntervalId !== null) {
+    pauseAutoNextTimer("추가 정보 검색으로 자동 전환이 일시 중지되었습니다.");
   }
 
   const choicesText = (q.choices || [])
@@ -987,32 +1037,31 @@ function renderQuestion() {
           `).join("")}
         </div>
 
-        <!-- 보기 선택 시 보기 영역 위에 뜨는 해설 모달 팝업 (터치/클릭 시 다음 문제 이동) -->
+        <!-- 보기 선택 시 보기 영역 위에 뜨는 해설 모달 팝업 -->
         <div
           id="choice-explanation-modal"
           class="choice-explanation-modal d-none"
           role="dialog"
           aria-modal="true"
-          onclick="nextQuestion()">
+          onclick="onModalTouch(event)">
         </div>
       </div>
 
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4">
-        <div id="auto-next-countdown" class="small text-primary fw-semibold"></div>
-        <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
-          <button
-            type="button"
-            id="google-ai-search-btn"
-            class="btn btn-outline-info"
-            onclick="searchWithGoogleAI()"
-            title="직업훈련교사 평가시험 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
-            구글 AI 검색
-          </button>
-          <button type="button" id="next-button" class="btn btn-primary"
-            onclick="nextQuestion()" disabled>
-            ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
-          </button>
-        </div>
+      <div id="auto-next-countdown" class="small text-primary text-center mt-3" style="min-height: 1.25rem; letter-spacing: 0.25em;"></div>
+
+      <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-3">
+        <button
+          type="button"
+          id="google-ai-search-btn"
+          class="btn btn-outline-info"
+          onclick="searchWithGoogleAI()"
+          title="직업훈련교사 평가시험 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
+          구글 AI 검색
+        </button>
+        <button type="button" id="next-button" class="btn btn-primary"
+          onclick="nextQuestion()" disabled>
+          ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
+        </button>
       </div>
     </div>
   `;
@@ -1050,6 +1099,9 @@ function selectChoice(choiceIndex) {
     triggerWrongBlinkEffect();
   }
 
+  const autoDelay = getSavedAutoNextDelay();
+  const hasAutoNext = autoDelay > 0;
+
   const modalEl = document.getElementById("choice-explanation-modal");
   if (modalEl) {
     const titleText = isCorrect
@@ -1058,6 +1110,9 @@ function selectChoice(choiceIndex) {
     const subAnswerText = isCorrect
       ? `선택한 ${q.answer + 1}번 보기가 정답입니다.`
       : `정답은 ${q.answer + 1}번 (${q.choices[q.answer]})입니다.`;
+    const touchHintText = hasAutoNext
+      ? "화면을 터치하면 자동 전환이 일시 중지됩니다"
+      : "화면을 터치하면 다음으로 이동합니다";
 
     modalEl.innerHTML = `
       <div class="choice-explanation-dialog ${isCorrect ? "is-correct" : "is-incorrect"}">
@@ -1065,7 +1120,7 @@ function selectChoice(choiceIndex) {
           <span class="badge ${isCorrect ? "bg-success" : "bg-danger"} fs-6">
             ${isCorrect ? "정답" : "오답"}
           </span>
-          <span class="small text-secondary">화면을 터치하면 다음으로 이동합니다</span>
+          <span id="modal-touch-hint" class="small text-secondary">${touchHintText}</span>
         </div>
 
         <h4 class="h6 fw-bold ${isCorrect ? "text-success" : "text-danger"} mb-1">
@@ -1078,7 +1133,7 @@ function selectChoice(choiceIndex) {
           <div class="mt-1">${q.explanation || "등록된 설명이 없습니다."}</div>
         </div>
 
-        <div id="modal-auto-next-countdown" class="small text-primary fw-semibold mt-3 text-center"></div>
+        <div id="modal-auto-next-countdown" class="small text-primary mt-3 text-center" style="min-height: 1.25rem; letter-spacing: 0.25em;"></div>
       </div>
     `;
     modalEl.classList.remove("d-none");
@@ -1086,8 +1141,8 @@ function selectChoice(choiceIndex) {
 
   document.getElementById("next-button").disabled = false;
 
-  const autoDelay = getSavedAutoNextDelay();
-  if (autoDelay > 0) {
+  // 다음 문제로 넘어왔을 때 자동 전환 설정이 켜져 있으면 정상 재활성화
+  if (hasAutoNext) {
     const appliedDelay = isCorrect ? autoDelay : Number((autoDelay * 1.5).toFixed(1));
     startAutoNextTimer(appliedDelay, isCorrect);
   }
