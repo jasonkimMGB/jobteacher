@@ -132,26 +132,36 @@ function startAutoNextTimer(seconds, isCorrect = true) {
   clearAutoNextTimers();
   if (!seconds || seconds <= 0) return;
 
-  const formatSec = (val) => Number.isInteger(val) ? `${val}` : val.toFixed(1);
-  let remaining = seconds;
-  const labelPrefix = isCorrect ? "자동 전환" : "오답 복습 후 자동 전환(1.5배)";
+  // 전체 대기 시간(초)에 비례해 최대 8개의 큰 점(●)으로 차분하게 표시
+  const totalDots = Math.min(8, Math.max(3, Math.round(seconds * 2)));
+  const stepMs = (seconds * 1000) / totalDots;
+  let remainingDots = totalDots;
 
-  const updateCountdownUI = (sec) => {
-    const text = `${labelPrefix}: ${formatSec(sec)}초 후 다음 문제로 이동합니다...`;
+  const updateDotsUI = (count) => {
+    const dotsText = count > 0 ? Array(count).fill("●").join(" ") : "";
     const countdownEl = document.getElementById("auto-next-countdown");
     const modalCountdownEl = document.getElementById("modal-auto-next-countdown");
-    if (countdownEl) countdownEl.textContent = text;
-    if (modalCountdownEl) modalCountdownEl.textContent = text;
+
+    if (countdownEl) {
+      countdownEl.className = "small text-primary text-center w-100";
+      countdownEl.style.letterSpacing = "0.25em";
+      countdownEl.textContent = dotsText;
+    }
+    if (modalCountdownEl) {
+      modalCountdownEl.className = "small text-primary mt-3 text-center";
+      modalCountdownEl.style.letterSpacing = "0.25em";
+      modalCountdownEl.textContent = dotsText;
+    }
   };
 
-  updateCountdownUI(remaining);
+  updateDotsUI(remainingDots);
 
   autoNextIntervalId = setInterval(() => {
-    remaining = Math.max(0, Number((remaining - 0.5).toFixed(1)));
-    if (remaining > 0) {
-      updateCountdownUI(remaining);
+    remainingDots -= 1;
+    if (remainingDots > 0) {
+      updateDotsUI(remainingDots);
     }
-  }, 500);
+  }, stepMs);
 
   autoNextTimeoutId = setTimeout(() => {
     clearAutoNextTimers();
@@ -904,9 +914,14 @@ function searchWithGoogleAI() {
     clearAutoNextTimers();
     const countdownEl = document.getElementById("auto-next-countdown");
     const modalCountdownEl = document.getElementById("modal-auto-next-countdown");
-    const pausedMsg = "추가 정보 검색으로 인해 자동 전환이 일시 정지되었습니다.";
-    if (countdownEl) countdownEl.textContent = pausedMsg;
-    if (modalCountdownEl) modalCountdownEl.textContent = pausedMsg;
+    if (countdownEl) {
+      countdownEl.style.letterSpacing = "normal";
+      countdownEl.textContent = "자동 전환 일시 정지됨";
+    }
+    if (modalCountdownEl) {
+      modalCountdownEl.style.letterSpacing = "normal";
+      modalCountdownEl.textContent = "자동 전환 일시 정지됨";
+    }
   }
 
   const choicesText = (q.choices || [])
