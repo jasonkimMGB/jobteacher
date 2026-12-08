@@ -2,6 +2,17 @@ const STORAGE_KEY = "vocationalQuizWrongNotesByDate";
 const AUTH_SESSION_KEY = "vocationalQuizAuthHash";
 const THEME_STORAGE_KEY = "vocationalQuizTheme";
 const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
+const CHUNK_SIZE = 25;
+const MOCK_EXAM_KEY = "mock_exam";
+
+// 실제 직업훈련교사 교직분야 평가시험 출제 기준 (총 45문항)
+const MOCK_EXAM_BLUEPRINT = [
+  { label: "수업설계의 이해", unitIds: ["unit3", "unit4"], count: 15 },
+  { label: "학습자 이해와 능력개발", unitIds: ["unit1"], count: 10 },
+  { label: "훈련생 상담 및 취업촉진", unitIds: ["unit6"], count: 10 },
+  { label: "직업훈련교사의 책무와 역량", unitIds: ["unit2", "unit5"], count: 5 },
+  { label: "직업능력개발훈련 개관", unitIds: ["unit7"], count: 5 }
+];
 
 // 접속 암호의 SHA-256 해시값 (원문 비노출)
 const EXPECTED_PASSWORD_HASH = "e8251fc4f213a10f4cbacd2d2221f48a4160fdf10019ffae0b7b4f26a978d264";
@@ -14,12 +25,14 @@ let questions = [];
 let currentQuestions = [];
 let currentIndex = 0;
 let selectedChoice = null;
-let mode = "test"; // "test" | "review"
+let mode = "test"; // "test" | "mock" | "review"
+let activeSessionKey = null; // 단일: "unit3", 분할: "unit1__p1", 모의고사: "mock_exam"
 let activeUnitId = null;
+let activePartIndex = null;
 let activeReviewDate = null;
 let sessionCorrect = 0;
 let sessionWrong = 0;
-let sessionWrongNumbers = [];
+let sessionWrongItems = []; // 단원 테스트는 number, 모의고사는 question.id 저장
 let selectedDashboardDate = "";
 let wrongRateChart = null;
 let isLoggedInState = false;
@@ -27,6 +40,113 @@ let autoNextTimeoutId = null;
 let autoNextIntervalId = null;
 let isAutoNextPaused = false;
 let isHeaderOptionsExpanded = true;
+
+// 배열 셔플 유틸리티 (Fisher-Yates)
+function shuffleArray(array) {
+  const arr = [...array];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// 모의고사 총 문항 수 계산 (45문항)
+function getMockExamTotalCount() {
+  return MOCK_EXAM_BLUEPRINT.reduce((sum, item) => sum + item.count, 0);
+}
+
+// 모의고사 45문항 랜덤 출제 생성
+function buildMockExamQuestions() {
+  const selected = [];
+  MOCK_EXAM_BLUEPRINT.forEach(section => {
+    const pool = units
+      .filter(u => section.unitIds.includes(u.id))
+      .flatMap(u =>
+        (u.questions || []).map(q => ({
+          ...q,
+          unitId: u.id,
+          unitTitle: `${section.label} (${u.title})`
+        }))
+      );
+    const picked = shuffleArray(pool).slice(0, section.count);
+    selected.push(...picked);
+  });
+  return selected;
+}
+
+// 단원별 25문항 고정 분할 파트 목록 생성
+function getUnitTestParts(unit) {
+  const allQuestions = unit.questions || [];
+  const total = allQuestions.length;
+
+  if (total <= CHUNK_SIZE) {
+    return [
+      {
+        sessionKey: unit.id,
+        unitId: unit.id,
+        partIndex: null,
+        partLabel: "테스트",
+        rangeText: total > 0 ? `1~${total}번` : "0문항",
+        questions: allQuestions
+      }
+    ];
+  }
+
+  const parts = [];
+  const totalParts = Math.ceil(total / CHUNK_SIZE);
+  for (let i = 0; i < totalParts; i++) {
+    const startIdx = i * CHUNK_SIZE;
+    const slice = allQuestions.slice(startIdx, startIdx + CHUNK_SIZE);
+    const firstNum = slice[0] ? slice[0].number : startIdx + 1;
+    const lastNum = slice[slice.length - 1] ? slice[slice.length - 1].number : startIdx + slice.length;
+    const partNum = i + 1;
+
+    parts.push({
+      sessionKey: `${unit.id}__p${partNum}`,
+      unitId: unit.id,
+      partIndex: partNum,
+      partLabel: `테스트 ${partNum}`,
+      rangeText: `${firstNum}~${lastNum}번`,
+      questions: slice
+    });
+  }
+  return parts;
+}
+
+// sessionKey("unit1__p2" 또는 "unit3") 파싱
+function parseSessionKey(sessionKey) {
+  const match = String(sessionKey).match(/^(.+?)__p(\d+)$/);
+  if (match) {
+    return {
+      unitId: match[1],
+      partIndex: Number(match[2])
+    };
+  }
+  return {
+    unitId: sessionKey,
+    partIndex: null
+  };
+}
+
+// sessionKey에 해당하는 실제 문항 수/목록 반환
+function getQuestionsBySessionKey(sessionKey) {
+  if (sessionKey === MOCK_EXAM_KEY) {
+    return Array(getMockExamTotalCount()).fill(null);
+  }
+
+  const { unitId, partIndex } = parseSessionKey(sessionKey);
+  const unit = units.find(u => u.id === unitId);
+  if (!unit) return [];
+
+  const allQuestions = unit.questions || [];
+  if (partIndex === null) {
+    return allQuestions;
+  }
+
+  const startIdx = (partIndex - 1) * CHUNK_SIZE;
+  return allQuestions.slice(startIdx, startIdx + CHUNK_SIZE);
+}
 
 // 단원명 앞 10자까지만 간략 표시
 function formatShortUnitTitle(title, maxLen = 10) {
@@ -140,7 +260,6 @@ function startAutoNextTimer(seconds, isCorrect = true) {
 
   isAutoNextPaused = false;
 
-  // 전체 대기 시간(초)에 비례해 최대 8개의 큰 점(●)으로 차분하게 표시
   const totalDots = Math.min(8, Math.max(3, Math.round(seconds * 2)));
   const stepMs = (seconds * 1000) / totalDots;
   let remainingDots = totalDots;
@@ -311,18 +430,22 @@ function importLearningRecordFromUrlHash() {
     const currentStore = getWrongNotesStore();
     let importedCount = 0;
 
-    Object.entries(incomingStore).forEach(([dateStr, unitMap]) => {
+    Object.entries(incomingStore).forEach(([dateStr, sessionMap]) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
-      if (typeof unitMap !== "object" || unitMap === null || Array.isArray(unitMap)) return;
+      if (typeof sessionMap !== "object" || sessionMap === null || Array.isArray(sessionMap)) return;
 
       if (!currentStore[dateStr]) {
         currentStore[dateStr] = {};
       }
 
-      Object.entries(unitMap).forEach(([unitId, wrongNums]) => {
-        if (!Array.isArray(wrongNums)) return;
-        if (!Object.prototype.hasOwnProperty.call(currentStore[dateStr], unitId)) {
-          currentStore[dateStr][unitId] = [...new Set(wrongNums.map(Number))].sort((a, b) => a - b);
+      Object.entries(sessionMap).forEach(([sessionKey, wrongItems]) => {
+        if (!Array.isArray(wrongItems)) return;
+        if (!Object.prototype.hasOwnProperty.call(currentStore[dateStr], sessionKey)) {
+          if (sessionKey === MOCK_EXAM_KEY) {
+            currentStore[dateStr][sessionKey] = [...new Set(wrongItems.map(String))];
+          } else {
+            currentStore[dateStr][sessionKey] = [...new Set(wrongItems.map(Number))].sort((a, b) => a - b);
+          }
           importedCount++;
         }
       });
@@ -332,7 +455,7 @@ function importLearningRecordFromUrlHash() {
     history.replaceState(null, "", window.location.pathname + window.location.search);
 
     if (importedCount > 0) {
-      alert(`주소에서 ${importedCount}건의 새로운 단원 학습 기록을 불러와 병합했습니다!`);
+      alert(`주소에서 ${importedCount}건의 새로운 학습 기록을 불러와 병합했습니다!`);
     } else {
       alert("주소에 포함된 학습 기록이 이미 현재 기기에 모두 반영되어 있습니다.");
     }
@@ -441,7 +564,7 @@ async function isAuthenticated() {
   return savedHash === EXPECTED_PASSWORD_HASH;
 }
 
-// 헤더 우측 액션(단원 선택 셀렉트 박스 + URL복사 + 로그아웃 버튼) 갱신
+// 헤더 우측 액션(대시보드 · 모의고사 · 단원 선택 셀렉트 박스 + URL복사 + 로그아웃 버튼) 갱신
 function updateHeaderActions(loggedIn) {
   isLoggedInState = Boolean(loggedIn);
   const selectEl = document.getElementById("header-unit-select");
@@ -461,29 +584,54 @@ function updateHeaderActions(loggedIn) {
   if (recordUrlBtn) recordUrlBtn.classList.remove("d-none");
   logoutBtn.classList.remove("d-none");
 
-  const currentSelectValue = mode === "test" && activeUnitId ? activeUnitId : "home";
+  let currentSelectValue = "home";
+  if (mode === "mock") {
+    currentSelectValue = MOCK_EXAM_KEY;
+  } else if (mode === "test" && activeSessionKey) {
+    currentSelectValue = activeSessionKey;
+  }
+
+  const optionsHtml = units.map((unit, idx) => {
+    const parts = getUnitTestParts(unit);
+    const shortTitle = formatShortUnitTitle(unit.title, 10);
+    if (parts.length === 1) {
+      return `
+        <option value="${parts[0].sessionKey}" ${currentSelectValue === parts[0].sessionKey ? "selected" : ""}>
+          ${idx + 1}. ${shortTitle}
+        </option>
+      `;
+    }
+    return parts.map(part => `
+      <option value="${part.sessionKey}" ${currentSelectValue === part.sessionKey ? "selected" : ""}>
+        ${idx + 1}. ${shortTitle} (${part.partLabel})
+      </option>
+    `).join("");
+  }).join("");
 
   selectEl.innerHTML = `
     <option value="home" ${currentSelectValue === "home" ? "selected" : ""}>
       대시보드
     </option>
-    ${units.map((unit, idx) => `
-      <option value="${unit.id}" ${currentSelectValue === unit.id ? "selected" : ""}>
-        ${idx + 1}. ${formatShortUnitTitle(unit.title, 10)}
-      </option>
-    `).join("")}
+    <option value="${MOCK_EXAM_KEY}" ${currentSelectValue === MOCK_EXAM_KEY ? "selected" : ""}>
+      ★ 실전 모의고사 (${getMockExamTotalCount()}문항)
+    </option>
+    ${optionsHtml}
   `;
   selectEl.value = currentSelectValue;
 }
 
-// 헤더 단원 선택 셀렉트 박스 변경 시 즉시 이동
+// 헤더 단원/모의고사 선택 셀렉트 박스 변경 시 즉시 이동
 function onChangeHeaderNav(value) {
   clearActiveFocus();
   if (!value || value === "home") {
     showHome();
     return;
   }
-  startUnit(value);
+  if (value === MOCK_EXAM_KEY) {
+    startMockExam();
+    return;
+  }
+  startUnitSession(value);
 }
 
 function logout() {
@@ -492,7 +640,7 @@ function logout() {
   renderLogin();
 }
 
-// 로그인 화면 렌더링 (옵션 영역 보이기)
+// 로그인 화면 렌더링
 function renderLogin() {
   clearAutoNextTimers();
   setHeaderOptionsExpanded(true);
@@ -538,13 +686,6 @@ async function handleLogin(event) {
   const enteredHash = await sha256(entered);
   const isMatch = enteredHash === EXPECTED_PASSWORD_HASH;
 
-  console.group("[로그인 인증 로그]");
-  console.log("입력값:", entered);
-  console.log("해싱값 (SHA-256):", enteredHash);
-  console.log("비교값 (EXPECTED_PASSWORD_HASH):", EXPECTED_PASSWORD_HASH);
-  console.log("일치 여부:", isMatch);
-  console.groupEnd();
-
   if (isMatch) {
     sessionStorage.setItem(AUTH_SESSION_KEY, enteredHash);
     errorEl.style.display = "none";
@@ -574,19 +715,22 @@ function setWrongNotesStore(store) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
 }
 
-// 하루에 한 번 기록하며, 이미 해당 일자에 기록이 존재하면 덮어쓰지 않음
-function recordDailyWrongNotes(dateStr, unitId, wrongNumbers) {
+// 하루에 한 번 세션 키(단원/파트/모의고사)별로 기록하며, 이미 존재하면 덮어쓰지 않음
+function recordDailyWrongNotes(dateStr, sessionKey, wrongItems) {
   const store = getWrongNotesStore();
   if (!store[dateStr]) {
     store[dateStr] = {};
   }
 
-  if (Object.prototype.hasOwnProperty.call(store[dateStr], unitId)) {
+  if (Object.prototype.hasOwnProperty.call(store[dateStr], sessionKey)) {
     return false;
   }
 
-  const uniqueSortedNumbers = [...new Set(wrongNumbers)].sort((a, b) => a - b);
-  store[dateStr][unitId] = uniqueSortedNumbers;
+  if (sessionKey === MOCK_EXAM_KEY) {
+    store[dateStr][sessionKey] = [...new Set(wrongItems.map(String))];
+  } else {
+    store[dateStr][sessionKey] = [...new Set(wrongItems.map(Number))].sort((a, b) => a - b);
+  }
   setWrongNotesStore(store);
   return true;
 }
@@ -596,22 +740,22 @@ function getAvailableDates() {
   return Object.keys(store).sort((a, b) => b.localeCompare(a));
 }
 
-// 일자별 응시 단원 기준 총 문항 수, 정답 수, 오답 수, 정답률/오답률 계산
+// 일자별 실제 응시 세션(단원/파트/모의고사) 기준 총 문항 수, 정답 수, 오답 수, 정답률/오답률 계산
 function getDailySummaryStats(dateStr) {
   const store = getWrongNotesStore();
   const dayData = store[dateStr] || {};
 
   let totalQuestions = 0;
   let totalWrong = 0;
-  let testedUnits = 0;
+  let testedSessions = 0;
 
-  units.forEach(unit => {
-    if (Object.prototype.hasOwnProperty.call(dayData, unit.id)) {
-      const unitTotal = (unit.questions || []).length;
-      const unitWrong = (dayData[unit.id] || []).length;
-      totalQuestions += unitTotal;
-      totalWrong += unitWrong;
-      testedUnits += 1;
+  Object.entries(dayData).forEach(([sessionKey, wrongList]) => {
+    const partQuestions = getQuestionsBySessionKey(sessionKey);
+    if (partQuestions.length > 0) {
+      const wrongCount = Array.isArray(wrongList) ? wrongList.length : 0;
+      totalQuestions += partQuestions.length;
+      totalWrong += wrongCount;
+      testedSessions += 1;
     }
   });
 
@@ -625,7 +769,7 @@ function getDailySummaryStats(dateStr) {
 
   return {
     date: dateStr,
-    testedUnits,
+    testedUnits: testedSessions,
     totalQuestions,
     totalCorrect,
     totalWrong,
@@ -634,25 +778,65 @@ function getDailySummaryStats(dateStr) {
   };
 }
 
+// 선택한 날짜에 틀린 문제 목록 추출 (모의고사 오답 + 분할/단일 단원 오답 중복 제거 후 통합)
 function getWrongQuestionsForDate(dateStr) {
   const store = getWrongNotesStore();
   const dayRecord = store[dateStr];
   if (!dayRecord) return [];
 
   const result = [];
+  const addedQuestionIds = new Set();
+
+  // 1) 실전 모의고사 오답 기록("mock_exam": ["u1-q3", "u4-q12", ...])
+  if (Object.prototype.hasOwnProperty.call(dayRecord, MOCK_EXAM_KEY)) {
+    const wrongIds = Array.isArray(dayRecord[MOCK_EXAM_KEY]) ? dayRecord[MOCK_EXAM_KEY] : [];
+    wrongIds.forEach(qId => {
+      const matched = questions.find(q => q.id === qId);
+      if (matched && !addedQuestionIds.has(matched.id)) {
+        addedQuestionIds.add(matched.id);
+        result.push({
+          ...matched,
+          unitTitle: `[모의고사 오답] ${matched.unitTitle}`
+        });
+      }
+    });
+  }
+
+  // 2) 단원별/파트별 오답 기록
   units.forEach(unit => {
-    const wrongNums = dayRecord[unit.id] || [];
-    if (wrongNums.length > 0) {
-      const matched = (unit.questions || [])
-        .filter(q => wrongNums.includes(q.number))
-        .map(q => ({
-          ...q,
-          unitId: unit.id,
-          unitTitle: unit.title
-        }));
-      result.push(...matched);
+    const parts = getUnitTestParts(unit);
+
+    if (Object.prototype.hasOwnProperty.call(dayRecord, unit.id) && parts.length > 1) {
+      const wrongNums = dayRecord[unit.id] || [];
+      (unit.questions || []).forEach(q => {
+        if (wrongNums.includes(q.number) && !addedQuestionIds.has(q.id)) {
+          addedQuestionIds.add(q.id);
+          result.push({
+            ...q,
+            unitId: unit.id,
+            unitTitle: unit.title
+          });
+        }
+      });
     }
+
+    parts.forEach(part => {
+      if (Object.prototype.hasOwnProperty.call(dayRecord, part.sessionKey)) {
+        const wrongNums = dayRecord[part.sessionKey] || [];
+        part.questions.forEach(q => {
+          if (wrongNums.includes(q.number) && !addedQuestionIds.has(q.id)) {
+            addedQuestionIds.add(q.id);
+            result.push({
+              ...q,
+              unitId: unit.id,
+              unitTitle: part.partIndex ? `${unit.title} (${part.partLabel})` : unit.title
+            });
+          }
+        });
+      }
+    });
   });
+
   return result;
 }
 
@@ -694,11 +878,13 @@ async function loadQuizData() {
   }
 }
 
-// 대시보드 화면 (일 단위 그래프 카드 + 오답 다시 풀기 및 단원별 테스트 통합 카드 + 하단 중앙 QR)
+// 대시보드 화면
 function showHome() {
   clearAutoNextTimers();
   clearActiveFocus();
+  activeSessionKey = null;
   activeUnitId = null;
+  activePartIndex = null;
   activeReviewDate = null;
   mode = "test";
   setHeaderOptionsExpanded(true);
@@ -718,6 +904,21 @@ function showHome() {
   const selectedStats = getDailySummaryStats(selectedDashboardDate);
   const latestDate = dates.length > 0 ? dates[0] : todayStr;
   const latestStats = getDailySummaryStats(latestDate);
+
+  // 선택 일자 실전 모의고사 기록 계산
+  const mockTotal = getMockExamTotalCount();
+  const hasMockRecord = Object.prototype.hasOwnProperty.call(dayData, MOCK_EXAM_KEY);
+  const isMockRecordedToday = Object.prototype.hasOwnProperty.call(todayStore, MOCK_EXAM_KEY);
+  const mockWrongIds = hasMockRecord && Array.isArray(dayData[MOCK_EXAM_KEY]) ? dayData[MOCK_EXAM_KEY] : [];
+  const mockCorrectCount = Math.max(0, mockTotal - mockWrongIds.length);
+  const mockCorrectRate = hasMockRecord && mockTotal > 0 ? Math.round((mockCorrectCount / mockTotal) * 100) : 0;
+  const mockWrongRate = hasMockRecord && mockTotal > 0 ? 100 - mockCorrectRate : 0;
+  const mockWrongLabels = mockWrongIds.map(qId => {
+    const found = questions.find(q => q.id === qId);
+    if (!found) return qId;
+    const unitIdx = units.findIndex(u => u.id === found.unitId);
+    return `${unitIdx + 1}단원-${found.number}번`;
+  });
 
   const app = document.getElementById("app");
   app.innerHTML = `
@@ -739,16 +940,16 @@ function showHome() {
         <canvas id="dailyGrowthChart"></canvas>
       </div>
       <div class="text-secondary mt-2" style="font-size: 0.8rem;">
-        * 각 일자의 응시 문항을 100% 기준으로 아래는 오답률(붉은색), 위는 정답률(녹색)을 표시하며 점선으로 일자별 정답률·오답률 변화를 연결합니다.
+        * 각 일자의 실제 응시 문항(모의고사 + 단원 테스트)을 100% 기준으로 아래는 오답률(붉은색), 위는 정답률(녹색)을 표시합니다.
       </div>
     </div>
 
-    <!-- 2. 통합 카드: 일자 선택 오답 다시 풀기 + 단원별 오답 기록 및 테스트 -->
+    <!-- 2. 통합 카드: 일자 선택 오답 다시 풀기 + 실전 모의고사 + 단원별 테스트 -->
     <div class="card p-4">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
-          <div class="muted-label">단원별 학습 · 일자별 오답 노트</div>
-          <h2 class="h5 fw-bold mb-0">단원별 테스트 및 오답 다시 풀기</h2>
+          <div class="muted-label">실전 모의고사 · 단원별 학습 · 일자별 오답 노트</div>
+          <h2 class="h5 fw-bold mb-0">모의고사 · 단원별 테스트 및 오답 다시 풀기</h2>
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -800,56 +1001,159 @@ function showHome() {
         </div>
       </div>
 
-      <!-- 단원별 오답 기록 + 테스트 실행 통합 리스트 -->
+      <!-- 실전 모의고사 + 단원별 오답 기록 + 테스트 실행 통합 리스트 -->
       <div class="sub-surface rounded-4 p-3">
-        <div class="muted-label mb-2">${selectedDashboardDate} 단원별 기록 및 테스트</div>
+        <div class="muted-label mb-2">${selectedDashboardDate} 실전 모의고사 및 단원별 기록</div>
         <ul class="list-group list-group-flush bg-transparent small">
+          <!-- ★ 실전 모의고사 섹션 (최상단 배치) -->
+          <li class="list-group-item bg-transparent px-0 py-3 border-bottom">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+              <div class="me-auto">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  <span class="badge bg-warning text-dark">실전 모의고사</span>
+                  <span class="fw-bold">전 영역 랜덤 모의고사 (${mockTotal}문항)</span>
+                  ${isMockRecordedToday
+                    ? `<span class="badge bg-primary-subtle text-primary" style="font-size: 0.7rem;">오늘 기록완료</span>`
+                    : ""}
+                </div>
+                <div class="text-secondary mt-1" style="font-size: 0.78rem;">
+                  출제비율: 수업설계 15 · 학습자 10 · 상담 10 · 책무역량 5 · 개관 5
+                </div>
+                <div class="text-secondary mt-1" style="font-size: 0.8rem;">
+                  ${hasMockRecord
+                    ? (mockWrongLabels.length > 0
+                        ? `오답 문항: ${mockWrongLabels.join(", ")}`
+                        : "전 문항 정답 (만점)")
+                    : "미응시 (기록 없음)"}
+                </div>
+              </div>
+
+              <div class="d-flex align-items-center gap-2">
+                ${hasMockRecord
+                  ? `<span class="fw-semibold text-nowrap">
+                      <span class="text-primary">정답 ${mockCorrectRate}%</span>
+                      <span class="text-secondary mx-1">/</span>
+                      <span class="text-danger">오답 ${mockWrongRate}%</span>
+                    </span>`
+                  : `<span class="text-secondary small">미응시</span>`}
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm text-nowrap"
+                  onclick="startMockExam()">
+                  모의고사 시작
+                </button>
+              </div>
+            </div>
+          </li>
+
+          <!-- 단원별 리스트 -->
           ${units.map((unit, idx) => {
-            const total = (unit.questions || []).length;
-            const hasRecord = Object.prototype.hasOwnProperty.call(dayData, unit.id);
-            const isRecordedToday = Object.prototype.hasOwnProperty.call(todayStore, unit.id);
-            const wrongList = dayData[unit.id] || [];
-            const correctCount = Math.max(0, total - wrongList.length);
-            const correctRate = total > 0 ? Math.round((correctCount / total) * 100) : 0;
-            const wrongRate = total > 0 ? 100 - correctRate : 0;
+            const parts = getUnitTestParts(unit);
+            const isMultiPart = parts.length > 1;
+            const hasLegacyFullRecord = isMultiPart && Object.prototype.hasOwnProperty.call(dayData, unit.id);
+
+            let unitTestedQuestions = 0;
+            let unitWrongNumbers = [];
+            let todayCompletedPartsCount = 0;
+
+            if (hasLegacyFullRecord) {
+              unitTestedQuestions = (unit.questions || []).length;
+              unitWrongNumbers = [...(dayData[unit.id] || [])];
+            } else {
+              parts.forEach(part => {
+                if (Object.prototype.hasOwnProperty.call(dayData, part.sessionKey)) {
+                  unitTestedQuestions += part.questions.length;
+                  unitWrongNumbers.push(...(dayData[part.sessionKey] || []));
+                }
+                if (Object.prototype.hasOwnProperty.call(todayStore, part.sessionKey)) {
+                  todayCompletedPartsCount += 1;
+                }
+              });
+            }
+
+            if (!isMultiPart && Object.prototype.hasOwnProperty.call(todayStore, unit.id)) {
+              todayCompletedPartsCount = 1;
+            }
+
+            unitWrongNumbers = [...new Set(unitWrongNumbers)].sort((a, b) => a - b);
+            const hasAnyRecord = unitTestedQuestions > 0;
+            const unitCorrectCount = Math.max(0, unitTestedQuestions - unitWrongNumbers.length);
+            const correctRate = unitTestedQuestions > 0
+              ? Math.round((unitCorrectCount / unitTestedQuestions) * 100)
+              : 0;
+            const wrongRate = unitTestedQuestions > 0 ? 100 - correctRate : 0;
 
             return `
-              <li class="list-group-item bg-transparent px-0 py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <div class="me-auto">
-                  <div class="d-flex flex-wrap align-items-center gap-2">
-                    <span class="fw-semibold">${idx + 1}. ${unit.title}</span>
-                    ${isRecordedToday
-                      ? `<span class="badge bg-primary-subtle text-primary" style="font-size: 0.7rem;">오늘 기록완료</span>`
-                      : ""}
+              <li class="list-group-item bg-transparent px-0 py-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                  <div class="me-auto">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                      <span class="fw-semibold">${idx + 1}. ${unit.title}</span>
+                      ${todayCompletedPartsCount > 0
+                        ? `<span class="badge bg-primary-subtle text-primary" style="font-size: 0.7rem;">
+                            오늘 ${isMultiPart ? `${todayCompletedPartsCount}/${parts.length} 완료` : "기록완료"}
+                          </span>`
+                        : ""}
+                    </div>
+                    <div class="text-secondary mt-1" style="font-size: 0.8rem;">
+                      ${hasAnyRecord
+                        ? (unitWrongNumbers.length > 0
+                            ? `틀린 번호: ${unitWrongNumbers.join(", ")}번`
+                            : "응시 문항 전 문항 정답 (만점)")
+                        : "미응시 (기록 없음)"}
+                    </div>
                   </div>
-                  <div class="text-secondary mt-1" style="font-size: 0.8rem;">
-                    ${hasRecord
-                      ? (wrongList.length > 0 ? `틀린 번호: ${wrongList.join(", ")}번` : "전 문항 정답 (만점)")
-                      : "미응시 (기록 없음)"}
+
+                  <div class="d-flex align-items-center gap-2">
+                    ${hasAnyRecord
+                      ? `<span class="fw-semibold text-nowrap">
+                          <span class="text-primary">정답 ${correctRate}%</span>
+                          <span class="text-secondary mx-1">/</span>
+                          <span class="text-danger">오답 ${wrongRate}%</span>
+                        </span>`
+                      : `<span class="text-secondary small">미응시</span>`}
+
+                    ${!isMultiPart
+                      ? `<button
+                          type="button"
+                          class="btn btn-outline-primary btn-sm text-nowrap"
+                          onclick="startUnitSession('${parts[0].sessionKey}')">
+                          테스트
+                        </button>`
+                      : ""}
                   </div>
                 </div>
 
-                <div class="d-flex align-items-center gap-2">
-                  ${hasRecord
-                    ? `<span class="fw-semibold text-nowrap">
-                        <span class="text-primary">정답 ${correctRate}%</span>
-                        <span class="text-secondary mx-1">/</span>
-                        <span class="text-danger">오답 ${wrongRate}%</span>
-                      </span>`
-                    : `<span class="text-secondary small">미응시</span>`}
-                  <button
-                    type="button"
-                    class="btn btn-outline-primary btn-sm text-nowrap"
-                    onclick="startUnit('${unit.id}')">
-                    테스트
-                  </button>
-                </div>
+                ${isMultiPart
+                  ? `<div class="d-flex flex-wrap gap-2 mt-2 pt-1">
+                      ${parts.map(part => {
+                        const isPartDoneOnSelected = Object.prototype.hasOwnProperty.call(dayData, part.sessionKey) || hasLegacyFullRecord;
+                        const partWrongList = hasLegacyFullRecord
+                          ? (dayData[unit.id] || []).filter(num => part.questions.some(q => q.number === num))
+                          : (dayData[part.sessionKey] || []);
+                        const partCorrectRate = isPartDoneOnSelected && part.questions.length > 0
+                          ? Math.round(((part.questions.length - partWrongList.length) / part.questions.length) * 100)
+                          : null;
+
+                        return `
+                          <button
+                            type="button"
+                            class="btn ${isPartDoneOnSelected ? "btn-outline-success" : "btn-outline-primary"} btn-sm text-nowrap"
+                            onclick="startUnitSession('${part.sessionKey}')"
+                            title="${part.rangeText} (${part.questions.length}문항)">
+                            ${part.partLabel} <span class="opacity-75">(${part.rangeText})</span>
+                            ${partCorrectRate !== null ? `<span class="ms-1 fw-bold">${partCorrectRate}%</span>` : ""}
+                          </button>
+                        `;
+                      }).join("")}
+                    </div>`
+                  : ""}
               </li>
             `;
           }).join("")}
         </ul>
         <div class="text-secondary mt-2" style="font-size: 0.78rem;">
-          * 일자별 단원 오답 기록은 하루 1회 최초 완료 시 저장되며 덮어쓰지 않습니다.
+          * 실전 모의고사와 각 단원 테스트는 일자별 최초 1회 완료 시 기록되며, 틀린 문제는 상단 '오답 다시 풀기'에서 함께 복습할 수 있습니다.
           ${selectedStats.testedUnits === 0 ? "<br>* 현재 선택한 날짜에 저장된 기록이 없습니다." : ""}
         </div>
       </div>
@@ -1035,22 +1339,71 @@ function renderDashboardChart() {
   });
 }
 
-// 단원별 테스트 시작 (상단 옵션 자동 숨기기)
-function startUnit(unitId) {
+// 실전 모의고사(45문항 랜덤) 시작
+function startMockExam() {
   clearAutoNextTimers();
   clearActiveFocus();
-  currentQuestions = questions.filter(q => q.unitId === unitId);
+
+  const mockQuestions = buildMockExamQuestions();
+  if (mockQuestions.length === 0) {
+    showHome();
+    return;
+  }
+
+  currentQuestions = mockQuestions;
   currentIndex = 0;
   selectedChoice = null;
-  mode = "test";
-  activeUnitId = unitId;
+  mode = "mock";
+  activeSessionKey = MOCK_EXAM_KEY;
+  activeUnitId = null;
+  activePartIndex = null;
   activeReviewDate = null;
   sessionCorrect = 0;
   sessionWrong = 0;
-  sessionWrongNumbers = [];
+  sessionWrongItems = [];
   updateHeaderActions(true);
   setHeaderOptionsExpanded(false);
   renderQuestion();
+}
+
+// 단원 또는 25문항 분할 파트 세션 시작 (상단 옵션 자동 숨기기)
+function startUnitSession(sessionKey) {
+  clearAutoNextTimers();
+  clearActiveFocus();
+
+  const { unitId, partIndex } = parseSessionKey(sessionKey);
+  const unit = units.find(u => u.id === unitId);
+  if (!unit) {
+    showHome();
+    return;
+  }
+
+  const partQuestions = getQuestionsBySessionKey(sessionKey);
+  const displayUnitTitle = partIndex ? `${unit.title} · 테스트 ${partIndex}` : unit.title;
+
+  currentQuestions = partQuestions.map(q => ({
+    ...q,
+    unitId: unit.id,
+    unitTitle: displayUnitTitle
+  }));
+  currentIndex = 0;
+  selectedChoice = null;
+  mode = "test";
+  activeSessionKey = sessionKey;
+  activeUnitId = unitId;
+  activePartIndex = partIndex;
+  activeReviewDate = null;
+  sessionCorrect = 0;
+  sessionWrong = 0;
+  sessionWrongItems = [];
+  updateHeaderActions(true);
+  setHeaderOptionsExpanded(false);
+  renderQuestion();
+}
+
+// 하위 호환용 래퍼
+function startUnit(unitId) {
+  startUnitSession(unitId);
 }
 
 // 선택한 날짜의 오답 노트 다시 풀기 시작 (상단 옵션 자동 숨기기)
@@ -1067,11 +1420,13 @@ function startReviewByDate(dateStr) {
   currentIndex = 0;
   selectedChoice = null;
   mode = "review";
+  activeSessionKey = null;
   activeUnitId = null;
+  activePartIndex = null;
   activeReviewDate = dateStr;
   sessionCorrect = 0;
   sessionWrong = 0;
-  sessionWrongNumbers = [];
+  sessionWrongItems = [];
   updateHeaderActions(true);
   setHeaderOptionsExpanded(false);
   renderQuestion();
@@ -1110,7 +1465,9 @@ function renderQuestion() {
   const progress = Math.round((currentIndex / currentQuestions.length) * 100);
   const modeLabel = mode === "review"
     ? `오답 노트 복습 (${activeReviewDate})`
-    : "단원 테스트";
+    : (mode === "mock"
+        ? `실전 모의고사 (${getMockExamTotalCount()}문항)`
+        : (activePartIndex ? `단원 테스트 · 파트 ${activePartIndex}` : "단원 테스트"));
 
   const appEl = document.getElementById("app");
   appEl.innerHTML = "";
@@ -1130,7 +1487,7 @@ function renderQuestion() {
 
     <div class="card p-4 p-md-5" data-question-id="${q.id}">
       <div class="muted-label mb-2">
-        ${currentIndex + 1} / ${currentQuestions.length} · ${q.number}번
+        ${currentIndex + 1} / ${currentQuestions.length} · 원문항 ${q.number}번
       </div>
 
       <h3 class="h5 mb-4">${q.question}</h3>
@@ -1207,7 +1564,11 @@ function selectChoice(choiceIndex) {
     sessionCorrect++;
   } else {
     sessionWrong++;
-    sessionWrongNumbers.push(q.number);
+    if (mode === "mock") {
+      sessionWrongItems.push(q.id);
+    } else {
+      sessionWrongItems.push(q.number);
+    }
     triggerWrongBlinkEffect();
   }
 
@@ -1274,14 +1635,32 @@ function renderResult() {
   setHeaderOptionsExpanded(true);
   const todayStr = getTodayDateString();
   let saveStatusMessage = "";
+  let nextPartButtonHtml = "";
 
-  if (mode === "test" && activeUnitId) {
-    const saved = recordDailyWrongNotes(todayStr, activeUnitId, sessionWrongNumbers);
+  if ((mode === "test" || mode === "mock") && activeSessionKey) {
+    const saved = recordDailyWrongNotes(todayStr, activeSessionKey, sessionWrongItems);
     selectedDashboardDate = todayStr;
+    const labelText = mode === "mock"
+      ? "실전 모의고사"
+      : (activePartIndex ? `테스트 ${activePartIndex}` : "단원 테스트");
+
     if (saved) {
-      saveStatusMessage = `${todayStr} 기준 학습 기록(정답률 및 오답 번호)이 저장되었습니다.`;
+      saveStatusMessage = `${todayStr} 기준 ${labelText} 기록(정답률 및 오답 문항)이 저장되었습니다.`;
     } else {
-      saveStatusMessage = `${todayStr}에 이미 해당 단원의 기록이 존재하여 기존 기록을 유지했습니다(덮어쓰기 방지).`;
+      saveStatusMessage = `${todayStr}에 이미 ${labelText} 기록이 존재하여 기존 기록을 유지했습니다(덮어쓰기 방지).`;
+    }
+
+    if (mode === "test" && activeUnitId && activePartIndex !== null) {
+      const unit = units.find(u => u.id === activeUnitId);
+      const parts = unit ? getUnitTestParts(unit) : [];
+      const nextPart = parts.find(p => p.partIndex === activePartIndex + 1);
+      if (nextPart) {
+        nextPartButtonHtml = `
+          <button type="button" class="btn btn-outline-primary" onclick="startUnitSession('${nextPart.sessionKey}')">
+            다음 파트 이어서 풀기 (${nextPart.partLabel} · ${nextPart.rangeText})
+          </button>
+        `;
+      }
     }
   } else if (mode === "review") {
     saveStatusMessage = `${activeReviewDate} 일자의 오답 복습을 완료했습니다. (기존 일자별 기록은 보존됩니다.)`;
@@ -1289,12 +1668,38 @@ function renderResult() {
 
   const totalCount = sessionCorrect + sessionWrong;
   const correctRate = totalCount > 0 ? ((sessionCorrect / totalCount) * 100).toFixed(1) : "0.0";
+  const isPassScore = mode === "mock" && Number(correctRate) >= 60;
+
+  const wrongSummaryText = (() => {
+    if (sessionWrongItems.length === 0) return "없음";
+    if (mode === "mock") {
+      return sessionWrongItems
+        .map(qId => {
+          const found = questions.find(q => q.id === qId);
+          if (!found) return qId;
+          const unitIdx = units.findIndex(u => u.id === found.unitId);
+          return `${unitIdx + 1}단원-${found.number}번`;
+        })
+        .join(", ");
+    }
+    return sessionWrongItems.join(", ") + "번";
+  })();
 
   document.getElementById("app").innerHTML = `
     <div class="card p-4 p-md-5 text-center">
-      <div class="muted-label">${mode === "review" ? `오답 노트 (${activeReviewDate})` : "단원 테스트"}</div>
+      <div class="muted-label">
+        ${mode === "review"
+          ? `오답 노트 (${activeReviewDate})`
+          : (mode === "mock"
+              ? `실전 모의고사 (${getMockExamTotalCount()}문항)`
+              : (activePartIndex ? `단원 테스트 · 테스트 ${activePartIndex}` : "단원 테스트"))}
+      </div>
       <h2 class="display-6 fw-bold mt-2">
-        ${mode === "review" ? "복습 완료!" : "테스트 완료!"}
+        ${mode === "review"
+          ? "복습 완료!"
+          : (mode === "mock"
+              ? (isPassScore ? "모의고사 합격 기준 달성!" : "모의고사 완료!")
+              : "테스트 완료!")}
       </h2>
 
       <p class="text-secondary mb-3">${saveStatusMessage}</p>
@@ -1302,7 +1707,7 @@ function renderResult() {
       <div class="row g-3 justify-content-center my-3">
         <div class="col-6 col-md-3">
           <div class="sub-surface rounded-3 p-3">
-            <div class="muted-label">정답률</div>
+            <div class="muted-label">정답률${mode === "mock" ? " (60점 합격)" : ""}</div>
             <div class="h3 mb-0 text-success">${correctRate}%</div>
           </div>
         </div>
@@ -1320,16 +1725,18 @@ function renderResult() {
         </div>
         <div class="col-6 col-md-3">
           <div class="sub-surface rounded-3 p-3">
-            <div class="muted-label">틀린 번호</div>
-            <div class="h6 mb-0 mt-1">
-              ${sessionWrongNumbers.length > 0 ? sessionWrongNumbers.join(", ") + "번" : "없음"}
-            </div>
+            <div class="muted-label">틀린 문항</div>
+            <div class="h6 mb-0 mt-1">${wrongSummaryText}</div>
           </div>
         </div>
       </div>
 
       <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
         <button type="button" class="btn btn-primary" onclick="showHome()">대시보드 · 단원 선택으로</button>
+        ${mode === "mock"
+          ? `<button type="button" class="btn btn-outline-primary" onclick="startMockExam()">새 모의고사 다시 풀기</button>`
+          : ""}
+        ${nextPartButtonHtml}
         ${mode === "review" && activeReviewDate
           ? `<button type="button" class="btn btn-outline-danger" onclick="startReviewByDate('${activeReviewDate}')">
               같은 날짜 오답 다시 풀기
