@@ -1005,7 +1005,7 @@ function showHome() {
       <div class="sub-surface rounded-4 p-3">
         <div class="muted-label mb-2">${selectedDashboardDate} 실전 모의고사 및 단원별 기록</div>
         <ul class="list-group list-group-flush bg-transparent small">
-          <!-- ★ 실전 모의고사 섹션 (최상단 배치) -->
+          <!-- 실전 모의고사 섹션 -->
           <li class="list-group-item bg-transparent px-0 py-3 border-bottom">
             <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
               <div class="me-auto">
@@ -1028,7 +1028,7 @@ function showHome() {
                 </div>
               </div>
 
-              <div class="d-flex align-items-center gap-2">
+              <div class="d-flex align-items-center">
                 ${hasMockRecord
                   ? `<span class="fw-semibold text-nowrap">
                       <span class="text-primary">정답 ${mockCorrectRate}%</span>
@@ -1036,13 +1036,16 @@ function showHome() {
                       <span class="text-danger">오답 ${mockWrongRate}%</span>
                     </span>`
                   : `<span class="text-secondary small">미응시</span>`}
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm text-nowrap"
-                  onclick="startMockExam()">
-                  모의고사 시작
-                </button>
               </div>
+            </div>
+
+            <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-2">
+              <button
+                type="button"
+                class="btn btn-primary btn-sm text-nowrap"
+                onclick="startMockExam()">
+                모의고사 시작
+              </button>
             </div>
           </li>
 
@@ -1104,7 +1107,7 @@ function showHome() {
                     </div>
                   </div>
 
-                  <div class="d-flex align-items-center gap-2">
+                  <div class="d-flex align-items-center">
                     ${hasAnyRecord
                       ? `<span class="fw-semibold text-nowrap">
                           <span class="text-primary">정답 ${correctRate}%</span>
@@ -1112,42 +1115,30 @@ function showHome() {
                           <span class="text-danger">오답 ${wrongRate}%</span>
                         </span>`
                       : `<span class="text-secondary small">미응시</span>`}
-
-                    ${!isMultiPart
-                      ? `<button
-                          type="button"
-                          class="btn btn-outline-primary btn-sm text-nowrap"
-                          onclick="startUnitSession('${parts[0].sessionKey}')">
-                          테스트
-                        </button>`
-                      : ""}
                   </div>
                 </div>
 
-                ${isMultiPart
-                  ? `<div class="d-flex flex-wrap gap-2 mt-2 pt-1">
-                      ${parts.map(part => {
-                        const isPartDoneOnSelected = Object.prototype.hasOwnProperty.call(dayData, part.sessionKey) || hasLegacyFullRecord;
-                        const partWrongList = hasLegacyFullRecord
-                          ? (dayData[unit.id] || []).filter(num => part.questions.some(q => q.number === num))
-                          : (dayData[part.sessionKey] || []);
-                        const partCorrectRate = isPartDoneOnSelected && part.questions.length > 0
-                          ? Math.round(((part.questions.length - partWrongList.length) / part.questions.length) * 100)
-                          : null;
+                <!-- 테스트 버튼 영역: 문항 범위 없이 단순히 테스트 / 테스트 1, 2, 3만 오른쪽 정렬 표시 -->
+                <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-2">
+                  ${parts.map(part => {
+                    const isPartDoneOnSelected = Object.prototype.hasOwnProperty.call(dayData, part.sessionKey) || hasLegacyFullRecord;
+                    const partWrongList = hasLegacyFullRecord
+                      ? (dayData[unit.id] || []).filter(num => part.questions.some(q => q.number === num))
+                      : (dayData[part.sessionKey] || []);
+                    const partCorrectRate = isPartDoneOnSelected && part.questions.length > 0
+                      ? Math.round(((part.questions.length - partWrongList.length) / part.questions.length) * 100)
+                      : null;
 
-                        return `
-                          <button
-                            type="button"
-                            class="btn ${isPartDoneOnSelected ? "btn-outline-success" : "btn-outline-primary"} btn-sm text-nowrap"
-                            onclick="startUnitSession('${part.sessionKey}')"
-                            title="${part.rangeText} (${part.questions.length}문항)">
-                            ${part.partLabel} <span class="opacity-75">(${part.rangeText})</span>
-                            ${partCorrectRate !== null ? `<span class="ms-1 fw-bold">${partCorrectRate}%</span>` : ""}
-                          </button>
-                        `;
-                      }).join("")}
-                    </div>`
-                  : ""}
+                    return `
+                      <button
+                        type="button"
+                        class="btn ${isPartDoneOnSelected ? "btn-outline-success" : "btn-outline-primary"} btn-sm text-nowrap"
+                        onclick="startUnitSession('${part.sessionKey}')">
+                        ${part.partLabel}${partCorrectRate !== null ? ` <span class="ms-1 fw-bold">${partCorrectRate}%</span>` : ""}
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
               </li>
             `;
           }).join("")}
@@ -1657,7 +1648,7 @@ function renderResult() {
       if (nextPart) {
         nextPartButtonHtml = `
           <button type="button" class="btn btn-outline-primary" onclick="startUnitSession('${nextPart.sessionKey}')">
-            다음 파트 이어서 풀기 (${nextPart.partLabel} · ${nextPart.rangeText})
+            다음 파트 이어서 풀기 (${nextPart.partLabel})
           </button>
         `;
       }
