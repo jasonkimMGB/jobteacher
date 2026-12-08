@@ -239,6 +239,109 @@ function getTodayDateString() {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+// UTF-8 안전 Base64 인코딩/디코딩 (URL 해시 전달용)
+function encodeDataToBase64Url(obj) {
+  const jsonStr = JSON.stringify(obj);
+  const utf8Bytes = new TextEncoder().encode(jsonStr);
+  let binary = "";
+  utf8Bytes.forEach(b => { binary += String.fromCharCode(b); });
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBase64UrlToData(base64Url) {
+  let base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+  while (base64.length % 4) base64 += "=";
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const jsonStr = new TextDecoder().decode(bytes);
+  return JSON.parse(jsonStr);
+}
+
+// 현재 학습 기록이 포함된 URL을 클립보드에 복사
+async function copyLearningRecordUrl() {
+  clearActiveFocus();
+  const store = getWrongNotesStore();
+  const dates = Object.keys(store);
+
+  if (dates.length === 0) {
+    alert("복사할 학습 기록이 아직 없습니다.");
+    return;
+  }
+
+  const encoded = encodeDataToBase64Url(store);
+  const baseUrl = window.location.href.split("#")[0];
+  const shareUrl = `${baseUrl}#record=${encoded}`;
+
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(shareUrl);
+    } else {
+      const textarea = document.createElement("textarea");
+      textarea.value = shareUrl;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+    alert(`학습 기록(${dates.length}일치)이 포함된 주소가 복사되었습니다.\n다른 기기 브라우저 주소창에 붙여넣어 접속하세요.`);
+  } catch (err) {
+    prompt("아래 주소를 전체 복사하여 다른 기기 주소창에 붙여넣으세요:", shareUrl);
+  }
+}
+
+// 주소줄(#record=...)에 학습 기록이 붙어 있으면 자동으로 읽어 병합
+function importLearningRecordFromUrlHash() {
+  const hash = window.location.hash;
+  if (!hash || !hash.startsWith("#record=")) return;
+
+  const encoded = hash.slice("#record=".length).trim();
+  if (!encoded) return;
+
+  try {
+    const incomingStore = decodeBase64UrlToData(encoded);
+    if (typeof incomingStore !== "object" || incomingStore === null || Array.isArray(incomingStore)) {
+      return;
+    }
+
+    const currentStore = getWrongNotesStore();
+    let importedCount = 0;
+
+    Object.entries(incomingStore).forEach(([dateStr, unitMap]) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+      if (typeof unitMap !== "object" || unitMap === null || Array.isArray(unitMap)) return;
+
+      if (!currentStore[dateStr]) {
+        currentStore[dateStr] = {};
+      }
+
+      Object.entries(unitMap).forEach(([unitId, wrongNums]) => {
+        if (!Array.isArray(wrongNums)) return;
+        if (!Object.prototype.hasOwnProperty.call(currentStore[dateStr], unitId)) {
+          currentStore[dateStr][unitId] = [...new Set(wrongNums.map(Number))].sort((a, b) => a - b);
+          importedCount++;
+        }
+      });
+    });
+
+    setWrongNotesStore(currentStore);
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+
+    if (importedCount > 0) {
+      alert(`주소에서 ${importedCount}건의 새로운 단원 학습 기록을 불러와 병합했습니다!`);
+    } else {
+      alert("주소에 포함된 학습 기록이 이미 현재 기기에 모두 반영되어 있습니다.");
+    }
+  } catch (e) {
+    console.error("URL 학습 기록 파싱 오류:", e);
+    alert("주소의 학습 기록 데이터가 손상되었거나 올바르지 않습니다.");
+  }
+}
+
 // HTTP / HTTPS / 로컬 환경 모두에서 동작하는 SHA-256 해시 함수
 async function sha256(text) {
   if (window.crypto && window.crypto.subtle) {
@@ -338,21 +441,24 @@ async function isAuthenticated() {
   return savedHash === EXPECTED_PASSWORD_HASH;
 }
 
-// 헤더 우측 액션(단원 선택 셀렉트 박스 + 로그아웃 버튼) 갱신
+// 헤더 우측 액션(단원 선택 셀렉트 박스 + URL복사 + 로그아웃 버튼) 갱신
 function updateHeaderActions(loggedIn) {
-  isLoggedInState = loggedIn;
+  isLoggedInState = Boolean(loggedIn);
   const selectEl = document.getElementById("header-unit-select");
+  const recordUrlBtn = document.getElementById("record-url-btn");
   const logoutBtn = document.getElementById("header-logout-btn");
 
   if (!selectEl || !logoutBtn) return;
 
-  if (!loggedIn) {
+  if (!isLoggedInState) {
     selectEl.classList.add("d-none");
+    if (recordUrlBtn) recordUrlBtn.classList.add("d-none");
     logoutBtn.classList.add("d-none");
     return;
   }
 
   selectEl.classList.remove("d-none");
+  if (recordUrlBtn) recordUrlBtn.classList.remove("d-none");
   logoutBtn.classList.remove("d-none");
 
   const currentSelectValue = mode === "test" && activeUnitId ? activeUnitId : "home";
@@ -432,7 +538,6 @@ async function handleLogin(event) {
   const enteredHash = await sha256(entered);
   const isMatch = enteredHash === EXPECTED_PASSWORD_HASH;
 
-  // 콘솔에 입력값, 해싱값, 비교값(기대 해시값) 출력
   console.group("[로그인 인증 로그]");
   console.log("입력값:", entered);
   console.log("해싱값 (SHA-256):", enteredHash);
@@ -488,7 +593,7 @@ function recordDailyWrongNotes(dateStr, unitId, wrongNumbers) {
 
 function getAvailableDates() {
   const store = getWrongNotesStore();
-  return Object.keys(store).sort((a, b) => b.localeCompare(a)); // 최신 날짜순
+  return Object.keys(store).sort((a, b) => b.localeCompare(a));
 }
 
 // 일자별 응시 단원 기준 총 문항 수, 정답 수, 오답 수, 정답률/오답률 계산
@@ -1148,7 +1253,6 @@ function selectChoice(choiceIndex) {
 
   document.getElementById("next-button").disabled = false;
 
-  // 다음 문제로 넘어왔을 때 자동 전환 설정이 켜져 있으면 정상 재활성화
   if (hasAutoNext) {
     const appliedDelay = isCorrect ? autoDelay : Number((autoDelay * 1.5).toFixed(1));
     startAutoNextTimer(appliedDelay, isCorrect);
@@ -1236,8 +1340,9 @@ function renderResult() {
   `;
 }
 
-// 앱 시작 진입점: 테마·자동전환 설정 적용 및 인증 여부 확인 후 분기
+// 앱 시작 진입점: URL 학습 기록 병합 · 테마 · 자동전환 설정 적용 및 인증 여부 확인 후 분기
 async function initApp() {
+  importLearningRecordFromUrlHash();
   applyTheme(getSavedTheme());
   initAutoNextSelect();
   const loggedIn = await isAuthenticated();
