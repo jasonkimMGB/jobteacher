@@ -1,159 +1,3 @@
-const STORAGE_KEY = "vocationalQuizWrongNotesByDate";
-const AUTH_SESSION_KEY = "vocationalQuizAuthHash";
-const THEME_STORAGE_KEY = "vocationalQuizTheme";
-const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
-const CHUNK_SIZE = 25;
-const MOCK_EXAM_KEY = "mock_exam";
-
-// 실제 직업훈련교사 교직분야 평가시험 출제 기준 (총 45문항)
-const MOCK_EXAM_BLUEPRINT = [
-  { label: "수업설계의 이해", unitIds: ["unit3", "unit4"], count: 15 },
-  { label: "학습자 이해와 능력개발", unitIds: ["unit1"], count: 10 },
-  { label: "훈련생 상담 및 취업촉진", unitIds: ["unit6"], count: 10 },
-  { label: "직업훈련교사의 책무와 역량", unitIds: ["unit2", "unit5"], count: 5 },
-  { label: "직업능력개발훈련 개관", unitIds: ["unit7"], count: 5 }
-];
-
-// 접속 암호의 SHA-256 해시값 (원문 비노출)
-const EXPECTED_PASSWORD_HASH = "e8251fc4f213a10f4cbacd2d2221f48a4160fdf10019ffae0b7b4f26a978d264";
-
-const ICON_HIDE_OPTIONS = "▲";
-const ICON_SHOW_OPTIONS = "▼";
-
-let units = [];
-let questions = [];
-let currentQuestions = [];
-let currentIndex = 0;
-let selectedChoice = null;
-let mode = "test"; // "test" | "mock" | "review"
-let activeSessionKey = null; // 단일: "unit3", 분할: "unit1__p1", 모의고사: "mock_exam"
-let activeUnitId = null;
-let activePartIndex = null;
-let activeReviewDate = null;
-let sessionCorrect = 0;
-let sessionWrong = 0;
-let sessionWrongItems = []; // 단원 테스트는 number, 모의고사는 question.id 저장
-let selectedDashboardDate = "";
-let wrongRateChart = null;
-let isLoggedInState = false;
-let autoNextTimeoutId = null;
-let autoNextIntervalId = null;
-let isAutoNextPaused = false;
-let isHeaderOptionsExpanded = true;
-
-// 배열 셔플 유틸리티 (Fisher-Yates)
-function shuffleArray(array) {
-  const arr = [...array];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-// 모의고사 총 문항 수 계산 (45문항)
-function getMockExamTotalCount() {
-  return MOCK_EXAM_BLUEPRINT.reduce((sum, item) => sum + item.count, 0);
-}
-
-// 모의고사 45문항 랜덤 출제 생성
-function buildMockExamQuestions() {
-  const selected = [];
-  MOCK_EXAM_BLUEPRINT.forEach(section => {
-    const pool = units
-      .filter(u => section.unitIds.includes(u.id))
-      .flatMap(u =>
-        (u.questions || []).map(q => ({
-          ...q,
-          unitId: u.id,
-          unitTitle: `${section.label} (${u.title})`
-        }))
-      );
-    const picked = shuffleArray(pool).slice(0, section.count);
-    selected.push(...picked);
-  });
-  return selected;
-}
-
-// 단원별 25문항 고정 분할 파트 목록 생성
-function getUnitTestParts(unit) {
-  const allQuestions = unit.questions || [];
-  const total = allQuestions.length;
-
-  if (total <= CHUNK_SIZE) {
-    return [
-      {
-        sessionKey: unit.id,
-        unitId: unit.id,
-        partIndex: null,
-        partLabel: "테스트",
-        rangeText: total > 0 ? `1~${total}번` : "0문항",
-        questions: allQuestions
-      }
-    ];
-  }
-
-  const parts = [];
-  const totalParts = Math.ceil(total / CHUNK_SIZE);
-  for (let i = 0; i < totalParts; i++) {
-    const startIdx = i * CHUNK_SIZE;
-    const slice = allQuestions.slice(startIdx, startIdx + CHUNK_SIZE);
-    const firstNum = slice[0] ? slice[0].number : startIdx + 1;
-    const lastNum = slice[slice.length - 1] ? slice[slice.length - 1].number : startIdx + slice.length;
-    const partNum = i + 1;
-
-    parts.push({
-      sessionKey: `${unit.id}__p${partNum}`,
-      unitId: unit.id,
-      partIndex: partNum,
-      partLabel: `테스트 ${partNum}`,
-      rangeText: `${firstNum}~${lastNum}번`,
-      questions: slice
-    });
-  }
-  return parts;
-}
-
-// sessionKey("unit1__p2" 또는 "unit3") 파싱
-function parseSessionKey(sessionKey) {
-  const match = String(sessionKey).match(/^(.+?)__p(\d+)$/);
-  if (match) {
-    return {
-      unitId: match[1],
-      partIndex: Number(match[2])
-    };
-  }
-  return {
-    unitId: sessionKey,
-    partIndex: null
-  };
-}
-
-// sessionKey에 해당하는 실제 문항 수/목록 반환
-function getQuestionsBySessionKey(sessionKey) {
-  if (sessionKey === MOCK_EXAM_KEY) {
-    return Array(getMockExamTotalCount()).fill(null);
-  }
-
-  const { unitId, partIndex } = parseSessionKey(sessionKey);
-  const unit = units.find(u => u.id === unitId);
-  if (!unit) return [];
-
-  const allQuestions = unit.questions || [];
-  if (partIndex === null) {
-    return allQuestions;
-  }
-
-  const startIdx = (partIndex - 1) * CHUNK_SIZE;
-  return allQuestions.slice(startIdx, startIdx + CHUNK_SIZE);
-}
-
-// 단원명 앞 10자까지만 간략 표시
-function formatShortUnitTitle(title, maxLen = 10) {
-  if (!title) return "";
-  return title.length > maxLen ? `${title.slice(0, maxLen)}…` : title;
-}
-
 // 상단 옵션 영역 보이기/숨기기 상태 및 아이콘/문구 제어
 function setHeaderOptionsExpanded(expanded) {
   isHeaderOptionsExpanded = Boolean(expanded);
@@ -296,8 +140,9 @@ function startAutoNextTimer(seconds, isCorrect = true) {
   }, seconds * 1000);
 }
 
-// 자동 전환 작동 중 화면 터치 시 일시 중지 (버튼/입력창/옵션 컨트롤 제외)
+// 자동 전환 작동 중 화면 터치 시 일시 중지 (모의고사 모드에서는 즉시 전환이므로 제외)
 function handleScreenTouchPause(event) {
+  if (mode === "mock") return;
   if (selectedChoice === null) return;
   if (autoNextTimeoutId === null && autoNextIntervalId === null) return;
 
@@ -309,7 +154,7 @@ function handleScreenTouchPause(event) {
 
 document.addEventListener("pointerdown", handleScreenTouchPause);
 
-// 해설 모달 터치 시: 자동 전환 작동 중이면 1차 터치로 일시 중지, 중지 상태(또는 자동OFF)면 다음 문제 이동
+// 해설 모달 터치 시: 자동 전환 작동 중이면 1차 터치로 일시 중지, 중지 상태면 다음 문제 이동
 function onModalTouch(event) {
   if (event) event.stopPropagation();
   if (selectedChoice === null) return;
@@ -322,7 +167,7 @@ function onModalTouch(event) {
   nextQuestion();
 }
 
-// 테마(라이트/다크) 초기화 및 전환 - 버튼에 현재 상태 표시
+// 테마(라이트/다크) 초기화 및 전환
 function getSavedTheme() {
   const saved = localStorage.getItem(THEME_STORAGE_KEY);
   return saved === "dark" ? "dark" : "light";
@@ -347,221 +192,6 @@ function toggleTheme() {
   const current = document.documentElement.getAttribute("data-bs-theme") || "light";
   const next = current === "dark" ? "light" : "dark";
   applyTheme(next);
-}
-
-// 날짜 유틸리티 (로컬 시간 기준)
-function getTodayDateString() {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const dd = String(now.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-// UTF-8 안전 Base64 인코딩/디코딩 (URL 해시 전달용)
-function encodeDataToBase64Url(obj) {
-  const jsonStr = JSON.stringify(obj);
-  const utf8Bytes = new TextEncoder().encode(jsonStr);
-  let binary = "";
-  utf8Bytes.forEach(b => { binary += String.fromCharCode(b); });
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function decodeBase64UrlToData(base64Url) {
-  let base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-  while (base64.length % 4) base64 += "=";
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const jsonStr = new TextDecoder().decode(bytes);
-  return JSON.parse(jsonStr);
-}
-
-// 현재 학습 기록이 포함된 URL을 클립보드에 복사
-async function copyLearningRecordUrl() {
-  clearActiveFocus();
-  const store = getWrongNotesStore();
-  const dates = Object.keys(store);
-
-  if (dates.length === 0) {
-    alert("복사할 학습 기록이 아직 없습니다.");
-    return;
-  }
-
-  const encoded = encodeDataToBase64Url(store);
-  const baseUrl = window.location.href.split("#")[0];
-  const shareUrl = `${baseUrl}#record=${encoded}`;
-
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(shareUrl);
-    } else {
-      const textarea = document.createElement("textarea");
-      textarea.value = shareUrl;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-    }
-    alert(`학습 기록(${dates.length}일치)이 포함된 주소가 복사되었습니다.\n다른 기기 브라우저 주소창에 붙여넣어 접속하세요.`);
-  } catch (err) {
-    prompt("아래 주소를 전체 복사하여 다른 기기 주소창에 붙여넣으세요:", shareUrl);
-  }
-}
-
-// 주소줄(#record=...)에 학습 기록이 붙어 있으면 자동으로 읽어 병합
-function importLearningRecordFromUrlHash() {
-  const hash = window.location.hash;
-  if (!hash || !hash.startsWith("#record=")) return;
-
-  const encoded = hash.slice("#record=".length).trim();
-  if (!encoded) return;
-
-  try {
-    const incomingStore = decodeBase64UrlToData(encoded);
-    if (typeof incomingStore !== "object" || incomingStore === null || Array.isArray(incomingStore)) {
-      return;
-    }
-
-    const currentStore = getWrongNotesStore();
-    let importedCount = 0;
-
-    Object.entries(incomingStore).forEach(([dateStr, sessionMap]) => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
-      if (typeof sessionMap !== "object" || sessionMap === null || Array.isArray(sessionMap)) return;
-
-      if (!currentStore[dateStr]) {
-        currentStore[dateStr] = {};
-      }
-
-      Object.entries(sessionMap).forEach(([sessionKey, wrongItems]) => {
-        if (!Array.isArray(wrongItems)) return;
-        if (!Object.prototype.hasOwnProperty.call(currentStore[dateStr], sessionKey)) {
-          if (sessionKey === MOCK_EXAM_KEY) {
-            currentStore[dateStr][sessionKey] = [...new Set(wrongItems.map(String))];
-          } else {
-            currentStore[dateStr][sessionKey] = [...new Set(wrongItems.map(Number))].sort((a, b) => a - b);
-          }
-          importedCount++;
-        }
-      });
-    });
-
-    setWrongNotesStore(currentStore);
-    history.replaceState(null, "", window.location.pathname + window.location.search);
-
-    if (importedCount > 0) {
-      alert(`주소에서 ${importedCount}건의 새로운 학습 기록을 불러와 병합했습니다!`);
-    } else {
-      alert("주소에 포함된 학습 기록이 이미 현재 기기에 모두 반영되어 있습니다.");
-    }
-  } catch (e) {
-    console.error("URL 학습 기록 파싱 오류:", e);
-    alert("주소의 학습 기록 데이터가 손상되었거나 올바르지 않습니다.");
-  }
-}
-
-// HTTP / HTTPS / 로컬 환경 모두에서 동작하는 SHA-256 해시 함수
-async function sha256(text) {
-  if (window.crypto && window.crypto.subtle) {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(text);
-    const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
-  }
-  return sha256Fallback(text);
-}
-
-// Non-HTTPS 환경용 순수 JS SHA-256 구현
-function sha256Fallback(ascii) {
-  function rightRotate(value, amount) {
-    return (value >>> amount) | (value << (32 - amount));
-  }
-  const utf8 = unescape(encodeURIComponent(ascii));
-  const mathPow = Math.pow;
-  const maxWord = mathPow(2, 32);
-  let result = "";
-  const words = [];
-  const asciiBitLength = utf8.length * 8;
-
-  const hash = [];
-  const k = [];
-  let primeCounter = 0;
-
-  const isComposite = {};
-  for (let candidate = 2; primeCounter < 64; candidate++) {
-    if (!isComposite[candidate]) {
-      for (let i = 0; i < 313; i += candidate) {
-        isComposite[i] = candidate;
-      }
-      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
-      k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
-    }
-  }
-
-  let padded = utf8 + "\x80";
-  while ((padded.length % 64) - 56) padded += "\x00";
-  for (let i = 0; i < padded.length; i++) {
-    const j = padded.charCodeAt(i);
-    words[i >> 2] |= j << (((3 - i) % 4) * 8);
-  }
-  words[words.length] = (asciiBitLength / maxWord) | 0;
-  words[words.length] = asciiBitLength;
-
-  for (let j = 0; j < words.length; ) {
-    const w = words.slice(j, (j += 16));
-    const oldHash = hash.slice(0);
-
-    for (let i = 0; i < 64; i++) {
-      const w15 = w[i - 15];
-      const w2 = w[i - 2];
-      const a = hash[0];
-      const e = hash[4];
-      const temp1 =
-        hash[7] +
-        (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
-        ((e & hash[5]) ^ (~e & hash[6])) +
-        k[i] +
-        (w[i] =
-          i < 16
-            ? w[i]
-            : (w[i - 16] +
-                (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
-                w[i - 7] +
-                (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
-              0);
-      const temp2 =
-        (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
-        ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
-
-      hash.unshift((temp1 + temp2) | 0);
-      hash[4] = (hash[4] + temp1) | 0;
-      hash.pop();
-    }
-
-    for (let i = 0; i < 8; i++) {
-      hash[i] = (hash[i] + oldHash[i]) | 0;
-    }
-  }
-
-  for (let i = 0; i < 8; i++) {
-    for (let j = 3; j + 1; j--) {
-      const b = (hash[i] >> (j * 8)) & 255;
-      result += (b < 16 ? 0 : "") + b.toString(16);
-    }
-  }
-  return result;
-}
-
-async function isAuthenticated() {
-  const savedHash = sessionStorage.getItem(AUTH_SESSION_KEY);
-  if (!savedHash) return false;
-  return savedHash === EXPECTED_PASSWORD_HASH;
 }
 
 // 헤더 우측 액션(대시보드 · 모의고사 · 단원 선택 셀렉트 박스 + URL복사 + 로그아웃 버튼) 갱신
@@ -696,148 +326,6 @@ async function handleLogin(event) {
     inputEl.value = "";
     inputEl.focus();
   }
-}
-
-// 브라우저 애플리케이션 데이터(localStorage) 관리
-function getWrongNotesStore() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? parsed
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function setWrongNotesStore(store) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-}
-
-// 하루에 한 번 세션 키(단원/파트/모의고사)별로 기록하며, 이미 존재하면 덮어쓰지 않음
-function recordDailyWrongNotes(dateStr, sessionKey, wrongItems) {
-  const store = getWrongNotesStore();
-  if (!store[dateStr]) {
-    store[dateStr] = {};
-  }
-
-  if (Object.prototype.hasOwnProperty.call(store[dateStr], sessionKey)) {
-    return false;
-  }
-
-  if (sessionKey === MOCK_EXAM_KEY) {
-    store[dateStr][sessionKey] = [...new Set(wrongItems.map(String))];
-  } else {
-    store[dateStr][sessionKey] = [...new Set(wrongItems.map(Number))].sort((a, b) => a - b);
-  }
-  setWrongNotesStore(store);
-  return true;
-}
-
-function getAvailableDates() {
-  const store = getWrongNotesStore();
-  return Object.keys(store).sort((a, b) => b.localeCompare(a));
-}
-
-// 일자별 실제 응시 세션(단원/파트/모의고사) 기준 총 문항 수, 정답 수, 오답 수, 정답률/오답률 계산
-function getDailySummaryStats(dateStr) {
-  const store = getWrongNotesStore();
-  const dayData = store[dateStr] || {};
-
-  let totalQuestions = 0;
-  let totalWrong = 0;
-  let testedSessions = 0;
-
-  Object.entries(dayData).forEach(([sessionKey, wrongList]) => {
-    const partQuestions = getQuestionsBySessionKey(sessionKey);
-    if (partQuestions.length > 0) {
-      const wrongCount = Array.isArray(wrongList) ? wrongList.length : 0;
-      totalQuestions += partQuestions.length;
-      totalWrong += wrongCount;
-      testedSessions += 1;
-    }
-  });
-
-  const totalCorrect = Math.max(0, totalQuestions - totalWrong);
-  const correctRate = totalQuestions > 0
-    ? Number(((totalCorrect / totalQuestions) * 100).toFixed(1))
-    : 0;
-  const wrongRate = totalQuestions > 0
-    ? Number(((totalWrong / totalQuestions) * 100).toFixed(1))
-    : 0;
-
-  return {
-    date: dateStr,
-    testedUnits: testedSessions,
-    totalQuestions,
-    totalCorrect,
-    totalWrong,
-    correctRate,
-    wrongRate
-  };
-}
-
-// 선택한 날짜에 틀린 문제 목록 추출 (모의고사 오답 + 분할/단일 단원 오답 중복 제거 후 통합)
-function getWrongQuestionsForDate(dateStr) {
-  const store = getWrongNotesStore();
-  const dayRecord = store[dateStr];
-  if (!dayRecord) return [];
-
-  const result = [];
-  const addedQuestionIds = new Set();
-
-  // 1) 실전 모의고사 오답 기록("mock_exam": ["u1-q3", "u4-q12", ...])
-  if (Object.prototype.hasOwnProperty.call(dayRecord, MOCK_EXAM_KEY)) {
-    const wrongIds = Array.isArray(dayRecord[MOCK_EXAM_KEY]) ? dayRecord[MOCK_EXAM_KEY] : [];
-    wrongIds.forEach(qId => {
-      const matched = questions.find(q => q.id === qId);
-      if (matched && !addedQuestionIds.has(matched.id)) {
-        addedQuestionIds.add(matched.id);
-        result.push({
-          ...matched,
-          unitTitle: `[모의고사 오답] ${matched.unitTitle}`
-        });
-      }
-    });
-  }
-
-  // 2) 단원별/파트별 오답 기록
-  units.forEach(unit => {
-    const parts = getUnitTestParts(unit);
-
-    if (Object.prototype.hasOwnProperty.call(dayRecord, unit.id) && parts.length > 1) {
-      const wrongNums = dayRecord[unit.id] || [];
-      (unit.questions || []).forEach(q => {
-        if (wrongNums.includes(q.number) && !addedQuestionIds.has(q.id)) {
-          addedQuestionIds.add(q.id);
-          result.push({
-            ...q,
-            unitId: unit.id,
-            unitTitle: unit.title
-          });
-        }
-      });
-    }
-
-    parts.forEach(part => {
-      if (Object.prototype.hasOwnProperty.call(dayRecord, part.sessionKey)) {
-        const wrongNums = dayRecord[part.sessionKey] || [];
-        part.questions.forEach(q => {
-          if (wrongNums.includes(q.number) && !addedQuestionIds.has(q.id)) {
-            addedQuestionIds.add(q.id);
-            result.push({
-              ...q,
-              unitId: unit.id,
-              unitTitle: part.partIndex ? `${unit.title} (${part.partLabel})` : unit.title
-            });
-          }
-        });
-      }
-    });
-  });
-
-  return result;
 }
 
 // 외부 JSON 파일을 가져옵니다.
@@ -1118,7 +606,7 @@ function showHome() {
                   </div>
                 </div>
 
-                <!-- 테스트 버튼 영역: 문항 범위 없이 단순히 테스트 / 테스트 1, 2, 3만 오른쪽 정렬 표시 -->
+                <!-- 테스트 버튼 영역: 단순히 테스트 / 테스트 1, 2, 3만 오른쪽 정렬 표시 -->
                 <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-2">
                   ${parts.map(part => {
                     const isPartDoneOnSelected = Object.prototype.hasOwnProperty.call(dayData, part.sessionKey) || hasLegacyFullRecord;
@@ -1330,7 +818,11 @@ function renderDashboardChart() {
   });
 }
 
-// 실전 모의고사(45문항 랜덤) 시작
+function isMockExamMode() {
+  return mode === "mock" && activeSessionKey === MOCK_EXAM_KEY;
+}
+
+// 실전 모의고사(45문항 랜덤) 시작 (해설 미표시 · 즉시 전환 모드)
 function startMockExam() {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -1352,12 +844,13 @@ function startMockExam() {
   sessionCorrect = 0;
   sessionWrong = 0;
   sessionWrongItems = [];
+  sessionMockResults = [];
   updateHeaderActions(true);
   setHeaderOptionsExpanded(false);
   renderQuestion();
 }
 
-// 단원 또는 25문항 분할 파트 세션 시작 (상단 옵션 자동 숨기기)
+// 단원 또는 25문항 분할 파트 세션 시작 (해당 세트 내 문제 순서 + 각 문제의 보기 순서 섞기)
 function startUnitSession(sessionKey) {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -1372,11 +865,15 @@ function startUnitSession(sessionKey) {
   const partQuestions = getQuestionsBySessionKey(sessionKey);
   const displayUnitTitle = partIndex ? `${unit.title} · 테스트 ${partIndex}` : unit.title;
 
-  currentQuestions = partQuestions.map(q => ({
-    ...q,
-    unitId: unit.id,
-    unitTitle: displayUnitTitle
-  }));
+  const shuffledUnitQuestions = shuffleArray(partQuestions).map(q =>
+    prepareShuffledQuestion({
+      ...q,
+      unitId: unit.id,
+      unitTitle: displayUnitTitle
+    })
+  );
+
+  currentQuestions = shuffledUnitQuestions;
   currentIndex = 0;
   selectedChoice = null;
   mode = "test";
@@ -1387,17 +884,17 @@ function startUnitSession(sessionKey) {
   sessionCorrect = 0;
   sessionWrong = 0;
   sessionWrongItems = [];
+  sessionMockResults = [];
   updateHeaderActions(true);
   setHeaderOptionsExpanded(false);
   renderQuestion();
 }
 
-// 하위 호환용 래퍼
 function startUnit(unitId) {
   startUnitSession(unitId);
 }
 
-// 선택한 날짜의 오답 노트 다시 풀기 시작 (상단 옵션 자동 숨기기)
+// 선택한 날짜의 오답 노트 다시 풀기 시작 (모의고사 오답 포함 · 해설 표시 모드)
 function startReviewByDate(dateStr) {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -1407,7 +904,7 @@ function startReviewByDate(dateStr) {
     return;
   }
 
-  currentQuestions = targetQuestions;
+  currentQuestions = shuffleArray(targetQuestions).map(prepareShuffledQuestion);
   currentIndex = 0;
   selectedChoice = null;
   mode = "review";
@@ -1418,6 +915,7 @@ function startReviewByDate(dateStr) {
   sessionCorrect = 0;
   sessionWrong = 0;
   sessionWrongItems = [];
+  sessionMockResults = [];
   updateHeaderActions(true);
   setHeaderOptionsExpanded(false);
   renderQuestion();
@@ -1432,8 +930,9 @@ function searchWithGoogleAI() {
     pauseAutoNextTimer("추가 정보 검색으로 자동 전환이 일시 중지되었습니다.");
   }
 
-  const choicesText = (q.choices || [])
-    .map((choice, idx) => `${idx + 1}) ${choice}`)
+  const displayIndices = q.displayChoiceIndices || (q.choices || []).map((_, i) => i);
+  const choicesText = displayIndices
+    .map((origIdx, displayIdx) => `${displayIdx + 1}) ${q.choices[origIdx]}`)
     .join(" ");
 
   const query = `직업훈련교사 평가시험 [${q.unitTitle}] ${q.question} (보기: ${choicesText}) 핵심 개념 및 해설`;
@@ -1453,12 +952,15 @@ function renderQuestion() {
 
   selectedChoice = null;
   const q = currentQuestions[currentIndex];
+  const displayIndices = q.displayChoiceIndices || (q.choices || []).map((_, i) => i);
   const progress = Math.round((currentIndex / currentQuestions.length) * 100);
+  const mockActive = isMockExamMode();
+
   const modeLabel = mode === "review"
     ? `오답 노트 복습 (${activeReviewDate})`
-    : (mode === "mock"
-        ? `실전 모의고사 (${getMockExamTotalCount()}문항)`
-        : (activePartIndex ? `단원 테스트 · 파트 ${activePartIndex}` : "단원 테스트"));
+    : (mockActive
+        ? `실전 모의고사 (${getMockExamTotalCount()}문항 · 해설 생략)`
+        : (activePartIndex ? `단원 테스트 · 테스트 ${activePartIndex}` : "단원 테스트"));
 
   const appEl = document.getElementById("app");
   appEl.innerHTML = "";
@@ -1486,18 +988,19 @@ function renderQuestion() {
       <!-- 보기 영역 및 해설 모달 컨테이너 -->
       <div class="choices-stage" id="choices-stage">
         <div class="d-grid gap-2" id="choices-container">
-          ${q.choices.map((choice, index) => `
+          ${displayIndices.map((origIndex, displayIndex) => `
             <button type="button"
               class="btn btn-outline-secondary choice-btn"
-              id="q-${q.id}-choice-${index}"
-              data-choice-index="${index}"
-              onclick="selectChoice(${index})">
-              <strong class="me-2">${index + 1}.</strong>${choice}
+              id="q-${q.id}-choice-${displayIndex}"
+              data-display-index="${displayIndex}"
+              data-orig-index="${origIndex}"
+              onclick="selectChoice(${displayIndex})">
+              <strong class="me-2">${displayIndex + 1}.</strong>${q.choices[origIndex]}
             </button>
           `).join("")}
         </div>
 
-        <!-- 보기 선택 시 보기 영역 위에 뜨는 해설 모달 팝업 -->
+        <!-- 단원 테스트 및 오답 다시 풀기 전용 해설 모달 팝업 -->
         <div
           id="choice-explanation-modal"
           class="choice-explanation-modal d-none"
@@ -1510,14 +1013,16 @@ function renderQuestion() {
       <div id="auto-next-countdown" class="small text-primary text-center mt-3" style="min-height: 1.25rem; letter-spacing: 0.25em;"></div>
 
       <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-3">
-        <button
-          type="button"
-          id="google-ai-search-btn"
-          class="btn btn-outline-info"
-          onclick="searchWithGoogleAI()"
-          title="직업훈련교사 평가시험 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
-          구글 AI 검색
-        </button>
+        ${!mockActive ? `
+          <button
+            type="button"
+            id="google-ai-search-btn"
+            class="btn btn-outline-info"
+            onclick="searchWithGoogleAI()"
+            title="직업훈련교사 평가시험 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
+            구글 AI 검색
+          </button>
+        ` : ""}
         <button type="button" id="next-button" class="btn btn-primary"
           onclick="nextQuestion()" disabled>
           ${currentIndex === currentQuestions.length - 1 ? "결과 보기" : "다음 문제"}
@@ -1533,33 +1038,71 @@ function renderQuestion() {
   });
 }
 
-function selectChoice(choiceIndex) {
+function selectChoice(displayChoiceIndex) {
   if (selectedChoice !== null) return;
 
   clearActiveFocus();
-  selectedChoice = choiceIndex;
+  selectedChoice = displayChoiceIndex;
   const q = currentQuestions[currentIndex];
-  const isCorrect = choiceIndex === q.answer;
+  const displayIndices = q.displayChoiceIndices || (q.choices || []).map((_, i) => i);
 
-  document.querySelectorAll(".choice-btn").forEach((button, index) => {
-    button.disabled = true;
-    button.classList.remove("correct", "incorrect", "active", "focus");
-    button.blur();
-    if (index === q.answer) button.classList.add("correct");
-    if (index === choiceIndex && !isCorrect) {
-      button.classList.add("incorrect");
-    }
-  });
+  const selectedOrigIndex = displayIndices[displayChoiceIndex];
+  const correctDisplayIndex = displayIndices.indexOf(q.answer);
+  const isCorrect = selectedOrigIndex === q.answer;
+  const mockActive = isMockExamMode();
 
   if (isCorrect) {
     sessionCorrect++;
   } else {
     sessionWrong++;
-    if (mode === "mock") {
+    if (mockActive) {
       sessionWrongItems.push(q.id);
     } else {
       sessionWrongItems.push(q.number);
     }
+  }
+
+  // 1) 실전 모의고사 실행 시: 해설을 보이지 않고 즉시 다음 문제로 전환
+  if (mockActive) {
+    sessionMockResults.push({
+      questionId: q.id,
+      unitId: q.unitId,
+      rawUnitTitle: q.rawUnitTitle || q.unitTitle,
+      mockSectionId: q.mockSectionId,
+      mockSectionLabel: q.mockSectionLabel,
+      number: q.number,
+      isCorrect
+    });
+
+    document.querySelectorAll(".choice-btn").forEach((button, dIdx) => {
+      button.disabled = true;
+      button.classList.remove("correct", "incorrect", "active", "focus");
+      button.blur();
+      if (dIdx === displayChoiceIndex) {
+        button.classList.add("active");
+      }
+    });
+
+    clearAutoNextTimers();
+    autoNextTimeoutId = setTimeout(() => {
+      clearAutoNextTimers();
+      nextQuestion();
+    }, 300);
+    return;
+  }
+
+  // 2) 단원 테스트 및 오답 다시 풀기(review) 시: 정답/오답 표시 및 해설 모달 표시
+  document.querySelectorAll(".choice-btn").forEach((button, dIdx) => {
+    button.disabled = true;
+    button.classList.remove("correct", "incorrect", "active", "focus");
+    button.blur();
+    if (dIdx === correctDisplayIndex) button.classList.add("correct");
+    if (dIdx === displayChoiceIndex && !isCorrect) {
+      button.classList.add("incorrect");
+    }
+  });
+
+  if (!isCorrect) {
     triggerWrongBlinkEffect();
   }
 
@@ -1568,12 +1111,13 @@ function selectChoice(choiceIndex) {
 
   const modalEl = document.getElementById("choice-explanation-modal");
   if (modalEl) {
+    const shownAnswerNumber = correctDisplayIndex + 1;
     const titleText = isCorrect
       ? "정답입니다! 훌륭해요, 정확히 맞히셨습니다."
       : "틀렸어요.. 핵심 내용을 다시 확인해 보세요.";
     const subAnswerText = isCorrect
-      ? `선택한 ${q.answer + 1}번 보기가 정답입니다.`
-      : `정답은 ${q.answer + 1}번 (${q.choices[q.answer]})입니다.`;
+      ? `선택한 ${shownAnswerNumber}번 보기가 정답입니다.`
+      : `정답은 ${shownAnswerNumber}번 (${q.choices[q.answer]})입니다.`;
     const touchHintText = hasAutoNext
       ? "화면을 터치하면 자동 전환이 일시 중지됩니다"
       : "화면을 터치하면 다음으로 이동합니다";
@@ -1620,6 +1164,121 @@ function nextQuestion() {
   renderQuestion();
 }
 
+// 모의고사 영역별·단원별 채점 결과 및 보강 학습 추천 HTML 생성
+function buildMockExamDetailedReportHtml() {
+  if (mode !== "mock" || sessionMockResults.length === 0) return "";
+
+  const sectionStats = MOCK_EXAM_BLUEPRINT.map(sec => {
+    const items = sessionMockResults.filter(r => r.mockSectionId === sec.id);
+    const total = items.length;
+    const correct = items.filter(r => r.isCorrect).length;
+    const wrong = total - correct;
+    const rate = total > 0 ? Math.round((correct / total) * 100) : 0;
+    const unitNames = sec.unitIds
+      .map(uid => {
+        const idx = units.findIndex(u => u.id === uid);
+        const uObj = units[idx];
+        return uObj ? `${idx + 1}. ${uObj.title}` : "";
+      })
+      .filter(Boolean);
+
+    return {
+      ...sec,
+      total,
+      correct,
+      wrong,
+      rate,
+      unitNames,
+      needsReview: rate < 60
+    };
+  });
+
+  const weakSections = sectionStats.filter(s => s.needsReview);
+  const weakUnitButtons = weakSections.flatMap(sec =>
+    sec.unitIds.map(uid => {
+      const idx = units.findIndex(u => u.id === uid);
+      const uObj = units[idx];
+      if (!uObj) return "";
+      const firstPartKey = getUnitTestParts(uObj)[0]?.sessionKey || uid;
+      return `
+        <button
+          type="button"
+          class="btn btn-outline-danger btn-sm"
+          onclick="startUnitSession('${firstPartKey}')">
+          ${idx + 1}. ${uObj.title} 학습하기
+        </button>
+      `;
+    })
+  ).filter(Boolean);
+
+  return `
+    <div class="sub-surface rounded-4 p-3 p-md-4 text-start mt-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <div class="muted-label">출제 영역별 상세 채점 결과</div>
+          <h3 class="h6 fw-bold mb-0">단원 · 영역별 성취도 분석</h3>
+        </div>
+        <span class="small text-secondary">* 합격 기준: 60% 이상</span>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr class="small text-secondary">
+              <th>출제 영역 (해당 단원)</th>
+              <th class="text-center text-nowrap">맞힘 / 출제</th>
+              <th class="text-center text-nowrap">정답률</th>
+              <th class="text-center text-nowrap">진단</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sectionStats.map(sec => `
+              <tr>
+                <td>
+                  <div class="fw-semibold">${sec.label}</div>
+                  <div class="text-secondary" style="font-size: 0.78rem;">
+                    ${sec.unitNames.join(" / ")}
+                  </div>
+                </td>
+                <td class="text-center text-nowrap fw-semibold">
+                  <span class="text-success">${sec.correct}</span> / ${sec.total}
+                </td>
+                <td class="text-center text-nowrap">
+                  <span class="fw-bold ${sec.needsReview ? "text-danger" : "text-primary"}">
+                    ${sec.rate}%
+                  </span>
+                </td>
+                <td class="text-center text-nowrap">
+                  ${sec.needsReview
+                    ? `<span class="badge bg-danger-subtle text-danger">보강 필요</span>`
+                    : `<span class="badge bg-success-subtle text-success">양호</span>`}
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mt-3 pt-3 border-top">
+        ${weakSections.length > 0
+          ? `
+            <div class="small fw-semibold text-danger mb-2">
+              보강 학습 권장 영역 (60% 미만): ${weakSections.map(s => `${s.label}(${s.rate}%)`).join(", ")}
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              ${weakUnitButtons.join("")}
+            </div>
+          `
+          : `
+            <div class="small fw-semibold text-success mb-0">
+              모든 출제 영역에서 60% 이상의 안정적인 성취도를 보였습니다! 틀린 문항만 오답 노트로 복습해 보세요.
+            </div>
+          `}
+      </div>
+    </div>
+  `;
+}
+
 function renderResult() {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -1660,6 +1319,7 @@ function renderResult() {
   const totalCount = sessionCorrect + sessionWrong;
   const correctRate = totalCount > 0 ? ((sessionCorrect / totalCount) * 100).toFixed(1) : "0.0";
   const isPassScore = mode === "mock" && Number(correctRate) >= 60;
+  const mockDetailedReportHtml = buildMockExamDetailedReportHtml();
 
   const wrongSummaryText = (() => {
     if (sessionWrongItems.length === 0) return "없음";
@@ -1722,7 +1382,9 @@ function renderResult() {
         </div>
       </div>
 
-      <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+      ${mockDetailedReportHtml}
+
+      <div class="d-flex flex-wrap justify-content-center gap-2 mt-4">
         <button type="button" class="btn btn-primary" onclick="showHome()">대시보드 · 단원 선택으로</button>
         ${mode === "mock"
           ? `<button type="button" class="btn btn-outline-primary" onclick="startMockExam()">새 모의고사 다시 풀기</button>`
