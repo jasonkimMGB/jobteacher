@@ -29,11 +29,15 @@ const SUBJECT_CONFIGS = {
     label: "네트워크관리사 2급",
     title: "네트워크관리사 2급 학습 퀴즈",
     file: "./network.json",
-    // 네트워크관리사 2급 전용 저장 키 분리
     storageKey: "networkQuizWrongNotesByDate",
     searchPrefix: "네트워크관리사 2급 필기",
-    mockRatioText: "전 단원(회차) 랜덤 50문항 출제",
-    mockBlueprint: null // null이면 전체 문제 풀에서 50문항 랜덤 추출
+    mockRatioText: "출제비율: TCP/IP 17 · 네트워크 일반 10 · NOS 18 · 운용기기 5",
+    mockBlueprint: [
+      { id: "sec1", label: "TCP/IP", unitIds: ["unit1"], count: 17 },
+      { id: "sec2", label: "네트워크 일반", unitIds: ["unit2"], count: 10 },
+      { id: "sec3", label: "NOS (Linux / Windows Server)", unitIds: ["unit3"], count: 18 },
+      { id: "sec4", label: "네트워크 운용기기", unitIds: ["unit4"], count: 5 }
+    ]
   }
 };
 
