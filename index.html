@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>직업훈련교사 학습 퀴즈</title>
+  <title>자격증 학습 퀴즈</title>
 
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐱</text></svg>">
   <link
@@ -18,7 +18,7 @@
     <div class="container">
       <div class="header-top-bar">
         <div>
-          <div class="d-flex align-items-center fs-3">직업훈련교사 학습 퀴즈</div>
+          <div id="header-app-title" class="d-flex align-items-center fs-3">직업훈련교사 학습 퀴즈</div>
         </div>
 
         <button
@@ -36,6 +36,17 @@
 
       <div id="header-options-panel" class="header-options-drawer">
         <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
+          <!-- 과목 선택 셀렉트 박스 추가 -->
+          <select
+            id="header-subject-select"
+            class="form-select form-select-sm header-select"
+            style="width: auto;"
+            aria-label="과목 선택"
+            onchange="onChangeSubject(this.value)">
+            <option value="job-teacher">직업훈련교사 (직훈교)</option>
+            <option value="network">네트워크관리사 2급</option>
+          </select>
+
           <button
             type="button"
             id="theme-toggle-btn"
@@ -95,7 +106,7 @@
     </div>
   </main>
 
-  <script src="./quiz-core.js?v=1"></script>
-  <script src="./app.js?v=11"></script>
+  <script src="./quiz-core.js?v=2"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>

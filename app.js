@@ -60,6 +60,35 @@ function onChangeAutoNextDelay(value) {
   localStorage.setItem(AUTO_NEXT_STORAGE_KEY, String(seconds));
 }
 
+// 과목 선택 셀렉트 박스 초기화 및 변경 이벤트
+function syncSubjectUI() {
+  const cfg = getCurrentSubjectConfig();
+  const titleEl = document.getElementById("header-app-title");
+  const subjectSelectEl = document.getElementById("header-subject-select");
+
+  if (titleEl) {
+    titleEl.textContent = cfg.title;
+  }
+  document.title = cfg.title;
+  if (subjectSelectEl) {
+    subjectSelectEl.value = currentSubjectKey;
+  }
+}
+
+async function onChangeSubject(subjectKey) {
+  clearActiveFocus();
+  if (!SUBJECT_CONFIGS[subjectKey] || subjectKey === currentSubjectKey) return;
+
+  currentSubjectKey = subjectKey;
+  localStorage.setItem(SUBJECT_STORAGE_KEY, currentSubjectKey);
+  selectedDashboardDate = "";
+  syncSubjectUI();
+
+  if (isLoggedInState) {
+    await loadQuizData();
+  }
+}
+
 function clearAutoNextTimers() {
   if (autoNextTimeoutId !== null) {
     clearTimeout(autoNextTimeoutId);
@@ -328,17 +357,29 @@ async function handleLogin(event) {
   }
 }
 
-// 외부 JSON 파일을 가져옵니다.
+// 현재 선택된 과목의 외부 JSON 파일(job-teacher.json / network.json)을 가져옵니다.
 async function loadQuizData() {
+  const cfg = getCurrentSubjectConfig();
+  syncSubjectUI();
+
   try {
-    const response = await fetch("./quiz-data.json");
+    const response = await fetch(cfg.file);
 
     if (!response.ok) {
-      throw new Error(`데이터 요청 실패: ${response.status}`);
+      throw new Error(`데이터 요청 실패: ${response.status} (${cfg.file})`);
     }
 
     const data = await response.json();
-    units = data.units || [];
+    // { units: [...] } 구조와 단순 배열 [...] 구조 모두 지원
+    if (Array.isArray(data)) {
+      units = [{
+        id: "all",
+        title: `${cfg.label} 전체 문항`,
+        questions: data
+      }];
+    } else {
+      units = data.units || [];
+    }
 
     questions = units.flatMap(unit =>
       (unit.questions || []).map(question => ({
@@ -354,11 +395,11 @@ async function loadQuizData() {
     updateHeaderActions(true);
     document.getElementById("app").innerHTML = `
       <div class="alert alert-danger">
-        퀴즈 데이터를 불러오지 못했습니다.
+        <strong>${cfg.label}</strong> 퀴즈 데이터를 불러오지 못했습니다.
         <small>${error.message}</small>
         <hr>
         <div>
-          <code>index.html</code>과 <code>quiz-data.json</code>이 같은 폴더에 있는지 확인하고,
+          <code>index.html</code>과 <code>${cfg.file}</code>이 같은 폴더에 있는지 확인하고,
           로컬 웹 서버로 실행해 주세요.
         </div>
       </div>
@@ -378,6 +419,7 @@ function showHome() {
   setHeaderOptionsExpanded(true);
   updateHeaderActions(true);
 
+  const cfg = getCurrentSubjectConfig();
   const dates = getAvailableDates();
   const todayStr = getTodayDateString();
 
@@ -414,7 +456,7 @@ function showHome() {
     <div class="card p-4 mb-4">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-          <div class="muted-label">일별 학습 성취도 추이</div>
+          <div class="muted-label">${cfg.label} · 일별 학습 성취도 추이</div>
           <h2 class="h5 fw-bold mb-0">일 단위 정답률 · 오답률 그래프</h2>
         </div>
         <div class="d-flex align-items-center gap-2">
@@ -505,7 +547,7 @@ function showHome() {
                     : ""}
                 </div>
                 <div class="text-secondary mt-1" style="font-size: 0.78rem;">
-                  출제비율: 수업설계 15 · 학습자 10 · 상담 10 · 책무역량 5 · 개관 5
+                  ${cfg.mockRatioText}
                 </div>
                 <div class="text-secondary mt-1" style="font-size: 0.8rem;">
                   ${hasMockRecord
@@ -606,7 +648,7 @@ function showHome() {
                   </div>
                 </div>
 
-                <!-- 테스트 버튼 영역: 단순히 테스트 / 테스트 1, 2, 3만 오른쪽 정렬 표시 -->
+                <!-- 테스트 버튼 영역 -->
                 <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-2">
                   ${parts.map(part => {
                     const isPartDoneOnSelected = Object.prototype.hasOwnProperty.call(dayData, part.sessionKey) || hasLegacyFullRecord;
@@ -638,7 +680,7 @@ function showHome() {
       </div>
     </div>
 
-    <!-- 3. 대시보드 하단 중앙 QR 코드 영역 (대시보드 상태에서만 표시) -->
+    <!-- 3. 대시보드 하단 중앙 QR 코드 영역 -->
     <div class="d-flex flex-column align-items-center justify-content-center mt-4">
       <div class="bg-white p-2 rounded-3 shadow-sm">
         <img src="./qr.png" alt="학습 퀴즈 접속 QR 코드" style="width: 200px; height: 200px;">
@@ -822,7 +864,7 @@ function isMockExamMode() {
   return mode === "mock" && activeSessionKey === MOCK_EXAM_KEY;
 }
 
-// 실전 모의고사(45문항 랜덤) 시작 (해설 미표시 · 즉시 전환 모드)
+// 실전 모의고사 시작 (해설 미표시 · 즉시 전환 모드)
 function startMockExam() {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -834,6 +876,8 @@ function startMockExam() {
   }
 
   currentQuestions = mockQuestions;
+  lastSessionQuestions = [...mockQuestions];
+  lastSessionWrongQuestions = [];
   currentIndex = 0;
   selectedChoice = null;
   mode = "mock";
@@ -850,7 +894,7 @@ function startMockExam() {
   renderQuestion();
 }
 
-// 단원 또는 25문항 분할 파트 세션 시작 (해당 세트 내 문제 순서 + 각 문제의 보기 순서 섞기)
+// 단원 또는 25문항 분할 파트 세션 시작
 function startUnitSession(sessionKey) {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -874,6 +918,8 @@ function startUnitSession(sessionKey) {
   );
 
   currentQuestions = shuffledUnitQuestions;
+  lastSessionQuestions = [...shuffledUnitQuestions];
+  lastSessionWrongQuestions = [];
   currentIndex = 0;
   selectedChoice = null;
   mode = "test";
@@ -894,7 +940,7 @@ function startUnit(unitId) {
   startUnitSession(unitId);
 }
 
-// 선택한 날짜의 오답 노트 다시 풀기 시작 (모의고사 오답 포함 · 해설 표시 모드)
+// 선택한 날짜의 오답 노트 다시 풀기 시작
 function startReviewByDate(dateStr) {
   clearAutoNextTimers();
   clearActiveFocus();
@@ -905,6 +951,8 @@ function startReviewByDate(dateStr) {
   }
 
   currentQuestions = shuffleArray(targetQuestions).map(prepareShuffledQuestion);
+  lastSessionQuestions = [...currentQuestions];
+  lastSessionWrongQuestions = [];
   currentIndex = 0;
   selectedChoice = null;
   mode = "review";
@@ -921,7 +969,7 @@ function startReviewByDate(dateStr) {
   renderQuestion();
 }
 
-// 현재 문제에 대해 '직업훈련교사 평가시험' 키워드를 포함해 구글 AI 검색으로 추가 정보 조회
+// 현재 문제에 대해 현재 과목 키워드를 포함해 구글 AI 검색으로 추가 정보 조회
 function searchWithGoogleAI() {
   const q = currentQuestions[currentIndex];
   if (!q) return;
@@ -930,12 +978,13 @@ function searchWithGoogleAI() {
     pauseAutoNextTimer("추가 정보 검색으로 자동 전환이 일시 중지되었습니다.");
   }
 
+  const cfg = getCurrentSubjectConfig();
   const displayIndices = q.displayChoiceIndices || (q.choices || []).map((_, i) => i);
   const choicesText = displayIndices
     .map((origIdx, displayIdx) => `${displayIdx + 1}) ${q.choices[origIdx]}`)
     .join(" ");
 
-  const query = `직업훈련교사 평가시험 [${q.unitTitle}] ${q.question} (보기: ${choicesText}) 핵심 개념 및 해설`;
+  const query = `${cfg.searchPrefix} [${q.unitTitle}] ${q.question} (보기: ${choicesText}) 핵심 개념 및 해설`;
   const googleAiSearchUrl = `https://www.google.com/search?udm=50&q=${encodeURIComponent(query)}`;
 
   window.open(googleAiSearchUrl, "_blank", "noopener,noreferrer");
@@ -952,6 +1001,7 @@ function renderQuestion() {
 
   selectedChoice = null;
   const q = currentQuestions[currentIndex];
+  const cfg = getCurrentSubjectConfig();
   const displayIndices = q.displayChoiceIndices || (q.choices || []).map((_, i) => i);
   const progress = Math.round((currentIndex / currentQuestions.length) * 100);
   const mockActive = isMockExamMode();
@@ -1019,7 +1069,7 @@ function renderQuestion() {
             id="google-ai-search-btn"
             class="btn btn-outline-info"
             onclick="searchWithGoogleAI()"
-            title="직업훈련교사 평가시험 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
+            title="${cfg.searchPrefix} 기준으로 구글 AI 검색에서 추가 정보를 확인합니다.">
             구글 AI 검색
           </button>
         ` : ""}
@@ -1055,6 +1105,7 @@ function selectChoice(displayChoiceIndex) {
     sessionCorrect++;
   } else {
     sessionWrong++;
+    lastSessionWrongQuestions.push(q);
     if (mockActive) {
       sessionWrongItems.push(q.id);
     } else {
@@ -1139,6 +1190,7 @@ function selectChoice(displayChoiceIndex) {
         <div class="explanation p-3 small">
           <strong>해설</strong>
           <div class="mt-1">${q.explanation || "등록된 설명이 없습니다."}</div>
+          ${q.memoryTip ? `<div class="mt-2 pt-2 border-top text-primary fw-semibold">암기 팁: ${q.memoryTip}</div>` : ""}
         </div>
 
         <div id="modal-auto-next-countdown" class="small text-primary mt-3 text-center" style="min-height: 1.25rem; letter-spacing: 0.25em;"></div>
@@ -1167,8 +1219,10 @@ function nextQuestion() {
 // 모의고사 영역별·단원별 채점 결과 및 보강 학습 추천 HTML 생성
 function buildMockExamDetailedReportHtml() {
   if (mode !== "mock" || sessionMockResults.length === 0) return "";
+  const bp = getActiveMockBlueprint();
+  if (!bp) return "";
 
-  const sectionStats = MOCK_EXAM_BLUEPRINT.map(sec => {
+  const sectionStats = bp.map(sec => {
     const items = sessionMockResults.filter(r => r.mockSectionId === sec.id);
     const total = items.length;
     const correct = items.filter(r => r.isCorrect).length;
@@ -1336,6 +1390,9 @@ function renderResult() {
     return sessionWrongItems.join(", ") + "번";
   })();
 
+  const hasReverseWrong = lastSessionWrongQuestions.some(q => q.reverse);
+  const hasReverseAll = lastSessionQuestions.some(q => q.reverse);
+
   document.getElementById("app").innerHTML = `
     <div class="card p-4 p-md-5 text-center">
       <div class="muted-label">
@@ -1386,6 +1443,15 @@ function renderResult() {
 
       <div class="d-flex flex-wrap justify-content-center gap-2 mt-4">
         <button type="button" class="btn btn-primary" onclick="showHome()">대시보드 · 단원 선택으로</button>
+        ${lastSessionWrongQuestions.length > 0
+          ? `<button type="button" class="btn btn-danger" onclick="startImmediateWrongReview()">틀린 문제 바로 풀기 (${lastSessionWrongQuestions.length})</button>`
+          : ""}
+        ${hasReverseWrong
+          ? `<button type="button" class="btn btn-outline-danger" onclick="startReverseReview(true)">틀린 문제 역문제 풀기</button>`
+          : ""}
+        ${hasReverseAll
+          ? `<button type="button" class="btn btn-outline-secondary" onclick="startReverseReview(false)">전체 역문제 풀기</button>`
+          : ""}
         ${mode === "mock"
           ? `<button type="button" class="btn btn-outline-primary" onclick="startMockExam()">새 모의고사 다시 풀기</button>`
           : ""}
@@ -1400,11 +1466,81 @@ function renderResult() {
   `;
 }
 
+// 모의고사/테스트 결과 화면에서 대시보드 이동 없이 오답 바로 풀기
+function startImmediateWrongReview() {
+  if (lastSessionWrongQuestions.length === 0) return;
+
+  clearAutoNextTimers();
+  clearActiveFocus();
+
+  currentQuestions = shuffleArray(lastSessionWrongQuestions).map(prepareShuffledQuestion);
+  currentIndex = 0;
+  selectedChoice = null;
+  mode = "review";
+  activeSessionKey = null;
+  activeUnitId = null;
+  activePartIndex = null;
+  activeReviewDate = "방금 완료한 세션";
+  sessionCorrect = 0;
+  sessionWrong = 0;
+  sessionWrongItems = [];
+  sessionMockResults = [];
+  updateHeaderActions(true);
+  setHeaderOptionsExpanded(false);
+  renderQuestion();
+}
+
+// 역문제 모아 풀기 (onlyWrong = true: 틀린 문제만 / false: 전체 문제)
+function startReverseReview(onlyWrong = true) {
+  const sourceList = onlyWrong ? lastSessionWrongQuestions : lastSessionQuestions;
+  const targetQuestions = sourceList
+    .filter(q => q.reverse)
+    .map(q =>
+      prepareShuffledQuestion({
+        id: `${q.id}_rev`,
+        number: q.number,
+        unitId: q.unitId,
+        unitTitle: `${q.rawUnitTitle || q.unitTitle} · 역문제`,
+        question: q.reverse.question,
+        choices: q.reverse.choices,
+        answer: q.reverse.answer,
+        explanation: q.reverse.explanation,
+        memoryTip: q.memoryTip || "",
+        isReverse: true
+      })
+    );
+
+  if (targetQuestions.length === 0) {
+    alert("변환 가능한 역문제가 없습니다.");
+    return;
+  }
+
+  clearAutoNextTimers();
+  clearActiveFocus();
+
+  currentQuestions = shuffleArray(targetQuestions);
+  currentIndex = 0;
+  selectedChoice = null;
+  mode = "review";
+  activeSessionKey = null;
+  activeUnitId = null;
+  activePartIndex = null;
+  activeReviewDate = onlyWrong ? "역문제 · 틀린 문항" : "역문제 · 전체 문항";
+  sessionCorrect = 0;
+  sessionWrong = 0;
+  sessionWrongItems = [];
+  sessionMockResults = [];
+  updateHeaderActions(true);
+  setHeaderOptionsExpanded(false);
+  renderQuestion();
+}
+
 // 앱 시작 진입점: URL 학습 기록 병합 · 테마 · 자동전환 설정 적용 및 인증 여부 확인 후 분기
 async function initApp() {
   importLearningRecordFromUrlHash();
   applyTheme(getSavedTheme());
   initAutoNextSelect();
+  syncSubjectUI();
   const loggedIn = await isAuthenticated();
   if (loggedIn) {
     await loadQuizData();

@@ -1,26 +1,52 @@
-const STORAGE_KEY = "vocationalQuizWrongNotesByDate";
+const SUBJECT_STORAGE_KEY = "vocationalQuizCurrentSubject";
 const AUTH_SESSION_KEY = "vocationalQuizAuthHash";
 const THEME_STORAGE_KEY = "vocationalQuizTheme";
 const AUTO_NEXT_STORAGE_KEY = "vocationalQuizAutoNextSeconds";
 const CHUNK_SIZE = 25;
 const MOCK_EXAM_KEY = "mock_exam";
 
-// 실제 직업훈련교사 교직분야 평가시험 출제 기준 (총 45문항)
-const MOCK_EXAM_BLUEPRINT = [
-  { id: "sec1", label: "수업설계의 이해", unitIds: ["unit3", "unit4"], count: 15 },
-  { id: "sec2", label: "학습자 이해와 능력개발", unitIds: ["unit1"], count: 10 },
-  { id: "sec3", label: "훈련생 상담 및 취업촉진", unitIds: ["unit6"], count: 10 },
-  { id: "sec4", label: "직업훈련교사의 책무와 역량", unitIds: ["unit2", "unit5"], count: 5 },
-  { id: "sec5", label: "직업능력개발훈련 개관", unitIds: ["unit7"], count: 5 }
-];
+// 과목별 설정 (데이터 파일, localStorage 키, 모의고사 출제 기준, 검색 키워드 분리)
+const SUBJECT_CONFIGS = {
+  "job-teacher": {
+    key: "job-teacher",
+    label: "직업훈련교사 (직훈교)",
+    title: "직업훈련교사 학습 퀴즈",
+    file: "./job-teacher.json",
+    // 기존 직훈교 학습 기록을 그대로 유지하기 위해 기존 키 사용
+    storageKey: "vocationalQuizWrongNotesByDate",
+    searchPrefix: "직업훈련교사 평가시험",
+    mockRatioText: "출제비율: 수업설계 15 · 학습자 10 · 상담 10 · 책무역량 5 · 개관 5",
+    mockBlueprint: [
+      { id: "sec1", label: "수업설계의 이해", unitIds: ["unit3", "unit4"], count: 15 },
+      { id: "sec2", label: "학습자 이해와 능력개발", unitIds: ["unit1"], count: 10 },
+      { id: "sec3", label: "훈련생 상담 및 취업촉진", unitIds: ["unit6"], count: 10 },
+      { id: "sec4", label: "직업훈련교사의 책무와 역량", unitIds: ["unit2", "unit5"], count: 5 },
+      { id: "sec5", label: "직업능력개발훈련 개관", unitIds: ["unit7"], count: 5 }
+    ]
+  },
+  "network": {
+    key: "network",
+    label: "네트워크관리사 2급",
+    title: "네트워크관리사 2급 학습 퀴즈",
+    file: "./network.json",
+    // 네트워크관리사 2급 전용 저장 키 분리
+    storageKey: "networkQuizWrongNotesByDate",
+    searchPrefix: "네트워크관리사 2급 필기",
+    mockRatioText: "전 단원(회차) 랜덤 50문항 출제",
+    mockBlueprint: null // null이면 전체 문제 풀에서 50문항 랜덤 추출
+  }
+};
 
 // 접속 암호의 SHA-256 해시값 (원문 비노출)
-const EXPECTED_PASSWORD_HASH = "e8251fc4f213a10f4cbacd2d2221f48a4160fdf10019ffae0b7b4f26a978d264";
+const EXPECTED_PASSWORD_HASH = "60a997dea103f53c11f8724cb2db374f012525a8b204c6a2b067b58d5a5dfdf2";
 
 const ICON_HIDE_OPTIONS = "▲";
 const ICON_SHOW_OPTIONS = "▼";
 
 // 전역 상태 관리
+let currentSubjectKey = localStorage.getItem(SUBJECT_STORAGE_KEY) || "job-teacher";
+if (!SUBJECT_CONFIGS[currentSubjectKey]) currentSubjectKey = "job-teacher";
+
 let units = [];
 let questions = [];
 let currentQuestions = [];
@@ -35,6 +61,8 @@ let sessionCorrect = 0;
 let sessionWrong = 0;
 let sessionWrongItems = []; // 단원 테스트는 number, 모의고사는 question.id 저장
 let sessionMockResults = []; // 모의고사 영역별·단원별 리포팅용 상세 기록
+let lastSessionQuestions = []; // 결과 화면 역문제 복습용
+let lastSessionWrongQuestions = []; // 결과 화면 즉시 오답/역문제 복습용
 let selectedDashboardDate = "";
 let wrongRateChart = null;
 let isLoggedInState = false;
@@ -42,6 +70,14 @@ let autoNextTimeoutId = null;
 let autoNextIntervalId = null;
 let isAutoNextPaused = false;
 let isHeaderOptionsExpanded = true;
+
+function getCurrentSubjectConfig() {
+  return SUBJECT_CONFIGS[currentSubjectKey] || SUBJECT_CONFIGS["job-teacher"];
+}
+
+function getCurrentStorageKey() {
+  return getCurrentSubjectConfig().storageKey;
+}
 
 // 배열 셔플 유틸리티 (Fisher-Yates)
 function shuffleArray(array) {
@@ -64,30 +100,57 @@ function prepareShuffledQuestion(q) {
   };
 }
 
-// 모의고사 총 문항 수 계산 (45문항)
-function getMockExamTotalCount() {
-  return MOCK_EXAM_BLUEPRINT.reduce((sum, item) => sum + item.count, 0);
+// 현재 과목의 모의고사 출제 블루프린트 반환
+function getActiveMockBlueprint() {
+  const cfg = getCurrentSubjectConfig();
+  if (Array.isArray(cfg.mockBlueprint) && cfg.mockBlueprint.length > 0) {
+    return cfg.mockBlueprint;
+  }
+  // 블루프린트가 없는 과목(네트워크관리사 2급)은 전체 문항에서 50문항 랜덤
+  return null;
 }
 
-// 모의고사 45문항 랜덤 출제 생성 (영역별 랜덤 추출 후 출제 순서 및 보기 순서 셔플)
+// 모의고사 총 문항 수 계산 (직훈교 45문항, 네트워크관리사 2급 50문항)
+function getMockExamTotalCount() {
+  const bp = getActiveMockBlueprint();
+  if (bp) {
+    return bp.reduce((sum, item) => sum + item.count, 0);
+  }
+  return Math.min(50, questions.length || 50);
+}
+
+// 모의고사 랜덤 출제 생성 (영역별 랜덤 추출 후 출제 순서 및 보기 순서 셔플)
 function buildMockExamQuestions() {
+  const bp = getActiveMockBlueprint();
   const selected = [];
-  MOCK_EXAM_BLUEPRINT.forEach(section => {
-    const pool = units
-      .filter(u => section.unitIds.includes(u.id))
-      .flatMap(u =>
-        (u.questions || []).map(q => ({
-          ...q,
-          unitId: u.id,
-          rawUnitTitle: u.title,
-          unitTitle: `${section.label} (${u.title})`,
-          mockSectionId: section.id,
-          mockSectionLabel: section.label
-        }))
-      );
-    const picked = shuffleArray(pool).slice(0, section.count);
+
+  if (bp) {
+    bp.forEach(section => {
+      const pool = units
+        .filter(u => section.unitIds.includes(u.id))
+        .flatMap(u =>
+          (u.questions || []).map(q => ({
+            ...q,
+            unitId: u.id,
+            rawUnitTitle: u.title,
+            unitTitle: `${section.label} (${u.title})`,
+            mockSectionId: section.id,
+            mockSectionLabel: section.label
+          }))
+        );
+      const picked = shuffleArray(pool).slice(0, section.count);
+      selected.push(...picked);
+    });
+  } else {
+    const pool = questions.map(q => ({
+      ...q,
+      rawUnitTitle: q.unitTitle,
+      mockSectionId: q.unitId,
+      mockSectionLabel: q.unitTitle
+    }));
+    const picked = shuffleArray(pool).slice(0, getMockExamTotalCount());
     selected.push(...picked);
-  });
+  }
 
   return shuffleArray(selected).map(prepareShuffledQuestion);
 }
@@ -201,18 +264,22 @@ function decodeBase64UrlToData(base64Url) {
   return JSON.parse(jsonStr);
 }
 
-// 현재 학습 기록이 포함된 URL을 클립보드에 복사
+// 현재 과목의 학습 기록이 포함된 URL을 클립보드에 복사
 async function copyLearningRecordUrl() {
   clearActiveFocus();
   const store = getWrongNotesStore();
   const dates = Object.keys(store);
+  const cfg = getCurrentSubjectConfig();
 
   if (dates.length === 0) {
-    alert("복사할 학습 기록이 아직 없습니다.");
+    alert(`[${cfg.label}] 복사할 학습 기록이 아직 없습니다.`);
     return;
   }
 
-  const encoded = encodeDataToBase64Url(store);
+  const encoded = encodeDataToBase64Url({
+    subject: currentSubjectKey,
+    data: store
+  });
   const baseUrl = window.location.href.split("#")[0];
   const shareUrl = `${baseUrl}#record=${encoded}`;
 
@@ -229,7 +296,7 @@ async function copyLearningRecordUrl() {
       document.execCommand("copy");
       document.body.removeChild(textarea);
     }
-    alert(`학습 기록(${dates.length}일치)이 포함된 주소가 복사되었습니다.\n다른 기기 브라우저 주소창에 붙여넣어 접속하세요.`);
+    alert(`[${cfg.label}] 학습 기록(${dates.length}일치)이 포함된 주소가 복사되었습니다.\n다른 기기 브라우저 주소창에 붙여넣어 접속하세요.`);
   } catch (err) {
     prompt("아래 주소를 전체 복사하여 다른 기기 주소창에 붙여넣으세요:", shareUrl);
   }
@@ -244,12 +311,22 @@ function importLearningRecordFromUrlHash() {
   if (!encoded) return;
 
   try {
-    const incomingStore = decodeBase64UrlToData(encoded);
-    if (typeof incomingStore !== "object" || incomingStore === null || Array.isArray(incomingStore)) {
+    const payload = decodeBase64UrlToData(encoded);
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
       return;
     }
 
-    const currentStore = getWrongNotesStore();
+    // 신규 포맷({ subject, data })과 구버전 포맷({ "2026-...": ... }) 모두 호환
+    const targetSubjectKey = payload.subject && SUBJECT_CONFIGS[payload.subject]
+      ? payload.subject
+      : "job-teacher";
+    const incomingStore = payload.data && typeof payload.data === "object"
+      ? payload.data
+      : payload;
+
+    const targetStorageKey = SUBJECT_CONFIGS[targetSubjectKey].storageKey;
+    const rawCurrent = localStorage.getItem(targetStorageKey);
+    const currentStore = rawCurrent ? JSON.parse(rawCurrent) : {};
     let importedCount = 0;
 
     Object.entries(incomingStore).forEach(([dateStr, sessionMap]) => {
@@ -273,13 +350,14 @@ function importLearningRecordFromUrlHash() {
       });
     });
 
-    setWrongNotesStore(currentStore);
+    localStorage.setItem(targetStorageKey, JSON.stringify(currentStore));
     history.replaceState(null, "", window.location.pathname + window.location.search);
 
+    const targetLabel = SUBJECT_CONFIGS[targetSubjectKey].label;
     if (importedCount > 0) {
-      alert(`주소에서 ${importedCount}건의 새로운 학습 기록을 불러와 병합했습니다!`);
+      alert(`[${targetLabel}] 주소에서 ${importedCount}건의 새로운 학습 기록을 불러와 병합했습니다!`);
     } else {
-      alert("주소에 포함된 학습 기록이 이미 현재 기기에 모두 반영되어 있습니다.");
+      alert(`[${targetLabel}] 주소에 포함된 학습 기록이 이미 현재 기기에 모두 반영되어 있습니다.`);
     }
   } catch (e) {
     console.error("URL 학습 기록 파싱 오류:", e);
@@ -386,10 +464,10 @@ async function isAuthenticated() {
   return savedHash === EXPECTED_PASSWORD_HASH;
 }
 
-// localStorage 오답 기록 관리
+// localStorage 과목별 오답 기록 관리
 function getWrongNotesStore() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(getCurrentStorageKey());
     const parsed = raw ? JSON.parse(raw) : {};
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       ? parsed
@@ -400,7 +478,7 @@ function getWrongNotesStore() {
 }
 
 function setWrongNotesStore(store) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  localStorage.setItem(getCurrentStorageKey(), JSON.stringify(store));
 }
 
 // 하루에 한 번 세션 키(단원/파트/모의고사)별로 기록하며, 이미 존재하면 덮어쓰지 않음
